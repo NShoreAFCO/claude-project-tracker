@@ -271,6 +271,8 @@ Then start `claude`, type `/mcp`, choose `tracker` → **Authenticate**, and sig
 
 If `claude mcp list` already shows a server named `tracker` (for example from another organisation's tracker), pick a different name for this one, such as `tracker-<org>`, in the command above and in `/mcp`. Give the claude.ai connector a distinct name the same way.
 
+**Orchestrated runs.** If an orchestrator such as NestOr runs your project's work packages in background agents, it can update the tracker at the end of each one. The ready-to-paste closing step and the allow rules it needs are in [`docs/ai/ORCHESTRATED-RUNS.md`](ai/ORCHESTRATED-RUNS.md).
+
 ## 10. Install the Claude Code session hook (optional, recommended)
 
 The hook tells the tracker each time a Claude Code session ends: which folder, branch and last commit, plus the folder's `session.md` handover notes. The tracker files this under the matching project, or in the **Inbox** if it can't match the folder.

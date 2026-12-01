@@ -65,7 +65,8 @@ const context = `# Context documents and handover
 - write_context creates or replaces a document; append_context adds a timestamped section.
 - set_context_meta changes title, pin, sort order or status without touching the content. Status: draft (work in progress), released (agreed; records who released it and when), obsolete (kept, but left out of bundles). Pinned plan documents should be released.
 - delete_context moves a document to the trash (restore with restore_entity, kind context_doc).
-- read_context reads a document whole or in parts (tail_sections, headings).`;
+- read_context reads a document whole or in parts (tail_sections, headings).
+- In an orchestrated run (an orchestrator such as NestOr) the update at the end of a work package is one closing step: see docs/ai/ORCHESTRATED-RUNS.md in the tracker repository.`;
 
 const batch = `# Batching: apply_changes and fewer turns
 - Up to 100 ops on one project, all or nothing: nothing is applied if one op fails, and the reply names the failing op. Ops: {op:"wp"} = upsert_workpackage fields and {op:"ms"} = upsert_milestone fields, both without project_id; unknown keys are refused.

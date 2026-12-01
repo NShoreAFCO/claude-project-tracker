@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+No breaking change. No migration. MCP keeps its tool and output shapes.
+
+### Added
+- `docs/ai/ORCHESTRATED-RUNS.md`: how a run of an orchestrator such as NestOr keeps the tracker current. A `Tracker:` line per brief, a closing step ready to paste under `## Closing steps` in the project's `orchestration/rules.md` (`get_project`, at most one `apply_changes`, then one `log_progress` last, since a progress log on a done work package is refused), a mid-tier model for the step, and the allow rules for the three tools. Linked from `docs/INSTALL.md` and `docs/ai/PROJECT-STRUCTURE.md`.
+- `get_guide context` gains one line that points to it.
+
 ## v0.7.1 — 2026-11-25 (inbox and My work fixes)
 
 No breaking change. No migration. Deploy only. MCP keeps its tool and output shapes.

@@ -201,6 +201,8 @@ Update it after substantive progress, a changed decision, a new blocker, or a ch
 Do not use multiple competing handoff files for one project.
 The handoff complements the tracked structure; it does not replace statuses, dependencies, milestones, or gates.
 
+In an orchestrated run (an orchestrator such as NestOr hands work packages to background agents), keep the tracker current with one closing step per work package: see [ORCHESTRATED-RUNS.md](ORCHESTRATED-RUNS.md).
+
 ## Worked example: a small command-line tool
 
 The following example uses one content WP because the project has one content area.
