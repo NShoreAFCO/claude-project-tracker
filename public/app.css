@@ -2583,6 +2583,79 @@ dialog.fixed .modal-foot {
 }
 /* /dependency links */
 
+/* project filters */
+.wp-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 0 0 0.6rem;
+}
+.wp-filter {
+  display: flex;
+  flex: 1 1 28rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.wp-filter-field {
+  display: flex;
+  flex: 0 1 22rem;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.wp-filter-field input {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+/* one clear button in every browser: our own */
+.wp-filter-field input::-webkit-search-cancel-button {
+  display: none;
+}
+.wp-filter-field .btn[hidden] {
+  display: none;
+}
+/* pressed: neutral surface, a heavier frame and a check mark */
+.wp-filter-inprog[aria-pressed="true"] {
+  background: var(--color-tint);
+  border-color: var(--color-text-muted);
+  color: var(--color-text-strong, var(--color-text));
+  font-weight: 700;
+}
+.wp-filter-inprog[aria-pressed="true"]::before {
+  content: "✓ " / "";
+}
+.wp-filter-count {
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+.wp-filter-bar > .actions {
+  flex-wrap: wrap;
+}
+.tw-tree mark {
+  background: color-mix(in srgb, var(--color-text) 14%, transparent);
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tw-row.tw-context .tw-name {
+  color: var(--color-text-muted);
+}
+@media (max-width: 600px) {
+  .wp-filter {
+    flex-basis: 100%;
+  }
+  .wp-filter-field {
+    flex-basis: 100%;
+  }
+}
+/* /project filters */
+
 /* health */
 .chip.health {
   font-size: 12px;

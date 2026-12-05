@@ -256,3 +256,99 @@ export function revealTarget(el, { reduceMotion = false, timer = setTimeout } = 
   timer(() => el.classList.toggle("dep-target", false), 2000);
 }
 // /dependency links
+
+// project filters
+const foldText = (s) =>
+  s
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[ßẞ]/g, "ss");
+
+/** Search form of a text: case and accents folded, ß = ss, whitespace runs as one space. */
+export const normaliseForSearch = (s) => foldText(String(s ?? "")).replace(/\s+/g, " ").trim();
+
+/** The words of a query in search form; none for an empty query (text filter off). */
+export const searchWords = (q) => normaliseForSearch(q).split(" ").filter(Boolean);
+
+/** Started and not finished: status doing, or progress between 0 and 100 (a parent by its effective progress). */
+export function isInProgress(w) {
+  if (isDoneWp(w)) return false;
+  const p = Number(w.children?.length ? w.effective_progress : w.progress);
+  // at 100 % it only waits to be closed
+  if (p >= 100) return false;
+  return w.status === "doing" || p > 0;
+}
+
+/** True when every word occurs in the code, the title or the description. */
+export function matchesText(w, words) {
+  const fields = [w.code, w.title, w.description_md].map(normaliseForSearch);
+  return words.every((word) => fields.some((f) => f.includes(word)));
+}
+
+/** True for a text match that neither the code nor the title shows. */
+export function matchesOnlyDescription(w, words) {
+  const visible = [w.code, w.title].map(normaliseForSearch);
+  return words.length > 0 && !words.some((word) => visible.some((f) => f.includes(word)));
+}
+
+/** Ids of the work packages that satisfy the predicate, plus all their ancestors. */
+export function filterTree(tree, predicate) {
+  const keep = new Set();
+  const walk = (w) => {
+    let hit = !!predicate(w);
+    for (const c of w.children || []) hit = walk(c) || hit;
+    if (hit) keep.add(w.id);
+    return hit;
+  };
+  (tree || []).forEach(walk);
+  return keep;
+}
+
+/** Ranges [start, end] of the original text covered by the words; none when positions cannot be mapped back. */
+export function markRanges(text, words) {
+  const src = String(text ?? "");
+  const from = [];
+  const to = [];
+  let norm = "";
+  let i = 0;
+  for (const ch of src) {
+    const folded = foldText(ch);
+    const end = i + ch.length;
+    // a combining mark belongs to the letter before it
+    if (!folded && /\p{M}/u.test(ch)) for (let k = to.length - 1; k >= 0 && to[k] === i; k--) to[k] = end;
+    for (let k = 0; k < folded.length; k++) {
+      from.push(i);
+      to.push(end);
+    }
+    norm += folded;
+    i = end;
+  }
+  if (norm !== foldText(src)) return [];
+  const hits = [];
+  for (const word of words.filter(Boolean))
+    for (let at = norm.indexOf(word); at >= 0; at = norm.indexOf(word, at + 1)) hits.push([from[at], to[at + word.length - 1]]);
+  hits.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const [a, b] of hits) {
+    const last = merged[merged.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else merged.push([a, b]);
+  }
+  return merged;
+}
+
+/** The text as nodes with every matched word in a <mark>. */
+export function markText(text, words) {
+  const src = String(text ?? "");
+  const out = [];
+  let at = 0;
+  for (const [a, b] of markRanges(src, words)) {
+    if (a > at) out.push(src.slice(at, a));
+    out.push(h("mark", src.slice(a, b)));
+    at = b;
+  }
+  if (at < src.length) out.push(src.slice(at));
+  return out;
+}
+// /project filters
