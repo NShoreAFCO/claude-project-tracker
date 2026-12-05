@@ -2757,6 +2757,16 @@ dialog.fixed .modal-foot {
 .wp-panel-body p {
   margin: 0 0 6px;
 }
+/* the panel sits inside the tree: its Markdown lists get their bullets and indent back */
+.wp-panel .wp-panel-body ul:not(.wp-panel-docs) {
+  list-style: disc;
+  margin: 0 0 6px;
+  padding-left: 1.4em;
+}
+.wp-panel .wp-panel-body ul:not(.wp-panel-docs) ul {
+  list-style: circle;
+  margin: 0;
+}
 .wp-panel-docs {
   list-style: none;
   margin: 0;

@@ -164,15 +164,17 @@ export function markDoneReason(w, project = {}) {
 
 /**
  * Visible "Mark done" button of a work package at 100 %, or the note saying why the caller cannot close it (null below
- * 100 %, when done or dropped). `before` runs ahead of the dialog (the task panel closes itself there).
+ * 100 %, when done or dropped). `before` runs ahead of the dialog (the task panel closes itself there); a function it
+ * returns gets the dialog's result.
  */
 export function markDoneRowButton(projectId, w, before = null, project = {}) {
   const reason = markDoneReason(w, project);
   if (reason) return h("span.meta.row-done-why", t(reason.key, reason.vars));
   if (!canMarkDoneNow(w)) return null;
   const click = () => {
-    before?.();
-    markCompleteDialog(projectId, w);
+    const after = before?.();
+    const dialog = markCompleteDialog(projectId, w);
+    if (after) Promise.resolve(dialog).then(after);
   };
   return h("button.btn.small.secondary.row-mark-done", { type: "button", on: { click } }, t("markComplete"));
 }
@@ -270,12 +272,16 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
     if (hit) jumpTo(hit.kind, hit.id);
   }
   function linkNote(kind) {
+    const dismiss = () => {
+      note.remove();
+      m.body.querySelector("input.wp-filter-input")?.focus(); // the focused button went with the note
+    };
     const note = h(
       "div.callout",
       { role: "status" },
       t(kind === "ms" ? "linkMilestoneMissing" : "linkWorkpackageMissing"),
       " ",
-      h("button.btn.small.ghost", { type: "button", "aria-label": t("close"), on: { click: () => note.remove() } }, "×"),
+      h("button.btn.small.ghost", { type: "button", "aria-label": t("close"), on: { click: dismiss } }, "×"),
     );
     return note;
   }
@@ -706,9 +712,13 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
   // task panel
   /** Parts of a work package's panel, built when it opens. Edit and Mark complete close it first, focus on the name. */
   function panelFill(w) {
+    /** Returns what takes the dialog's result: a cancelled dialog reloads nothing, so no focus may stay waiting. */
     const leave = () => {
       refocusWp = w.id;
       closeTaskPanel({ focus: true });
+      return (result) => {
+        if (!result && refocusWp === w.id) refocusWp = null;
+      };
     };
     return panelParts(w, {
       titleId: `wp-panel-${w.id}-title`,
@@ -724,8 +734,8 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       actions: [
         markDoneRowButton(id, w, leave, closeContext()),
         writeBtn(t("edit"), () => {
-          leave();
-          wpForm(id, w, detail.workpackages, null, detail.milestones);
+          const after = leave();
+          Promise.resolve(wpForm(id, w, detail.workpackages, null, detail.milestones)).then(after);
         }),
       ],
       onClose: () => closeTaskPanel({ focus: true }),
