@@ -12,6 +12,7 @@ import { renderMarkdown } from "./markdown.js";
 import { sortTreeByCode } from "./order.js";
 import { catChip } from "./categories.js";
 import { healthChip } from "./health.js";
+import { projectLink, resolveTarget } from "./links.js";
 
 import {
   projectForm,
@@ -164,16 +165,18 @@ export function tabFromSegment(seg) {
   return seg === "context" || seg === "kontext" ? "context" : seg === "risks" ? "risks" : "overview";
 }
 
-/** Route hash of a project tab. */
-export function projectHash(id, tab) {
-  return `#/p/${encodeURIComponent(id)}${tab === "context" ? "/context" : tab === "risks" ? "/risks" : ""}`;
+/** Route hash of a project tab; `params` (URLSearchParams: deep link target, filter state) are kept as the query. */
+export function projectHash(id, tab, params) {
+  const query = params?.toString();
+  return `${projectLink(id)}${tab === "context" ? "/context" : tab === "risks" ? "/risks" : ""}${query ? `?${query}` : ""}`;
 }
 
-export async function openProject(id, { tab = "overview", owner = null, openDoc = null, lastBase = "#/" } = {}) {
+export async function openProject(id, { tab = "overview", owner = null, openDoc = null, target = null, filter = null, lastBase = "#/" } = {}) {
   baseHash = returnHashFor(location.hash, !!document.querySelector("dialog[open]"), baseHash, lastBase);
   const back = baseHash;
   let detail;
-  let current = { tab, owner };
+  // a deep link target names a row of the Overview
+  let current = { tab: target ? "overview" : tab, owner };
   const fold = {
     open: new Set(),
     issuesOnly: false,
@@ -192,7 +195,46 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
         history.replaceState(null, "", back);
     },
   });
-  history.replaceState(null, "", projectHash(id, tab));
+  // deep link
+  let pending = target; // row to show once the project has loaded
+  let linked = target ? { kind: target.kind, id: target.id ?? target.code } : null; // row named in the hash
+  let missing = null; // kind of a target that was not found: a note, on one render
+
+  function writeHash() {
+    const params = new URLSearchParams();
+    if (linked) params.set(linked.kind, linked.id);
+    if (filter?.q) params.set("q", filter.q);
+    if (filter?.inprog) params.set("inprog", "1");
+    history.replaceState(null, "", projectHash(id, current.tab, params));
+  }
+  /** The link has been used (folding, filtering): the hash stops naming a row. */
+  function dropLink() {
+    if (!linked) return;
+    linked = null;
+    writeHash();
+  }
+  /** First render of the loaded project; with a pending target it also jumps there, or says that the row is gone. */
+  function renderLoaded() {
+    const link = pending;
+    pending = null;
+    if (!link) return render();
+    const hit = resolveTarget(link, flatten(detail.workpackages), detail.milestones);
+    if (!hit) missing = link.kind;
+    render();
+    if (hit) jumpTo(hit.kind, hit.id);
+  }
+  function linkNote(kind) {
+    const note = h(
+      "div.callout",
+      { role: "status" },
+      t(kind === "ms" ? "linkMilestoneMissing" : "linkWorkpackageMissing"),
+      " ",
+      h("button.btn.small.ghost", { type: "button", "aria-label": t("close"), on: { click: () => note.remove() } }, "×"),
+    );
+    return note;
+  }
+  writeHash();
+  // /deep link
 
   const cblock = (key, title, actions, ...content) => {
     const open = fold.blocks[key];
@@ -231,11 +273,13 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       detail = d;
       personNames = new Map(persons.map((x) => [x.id, x.name]));
     } catch (e) {
-      if (e.status === 404) return m.close();
-      toastError(e);
+      if (e.status !== 404) return toastError(e);
+      m.close();
+      // opening a project that is gone: say why nothing shows up
+      if (!detail) toastError(e);
       return;
     }
-    render();
+    renderLoaded();
   }
 
   const onChanged = (e) => {
@@ -245,7 +289,8 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
 
   function setTab(name, owner) {
     current = { tab: name, owner: owner ?? (name === "context" ? current.owner : null) };
-    history.replaceState(null, "", projectHash(id, name));
+    linked = null;
+    writeHash();
     render();
   }
 
@@ -331,10 +376,10 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
   function jumpTo(kind, targetId) {
     const domId = depTargetId(kind, targetId);
     const found = () => document.getElementById(domId);
-    if (current.tab !== "overview") {
-      current = { tab: "overview", owner: null };
-      history.replaceState(null, "", projectHash(id, "overview"));
-    }
+    if (current.tab !== "overview") current = { tab: "overview", owner: null };
+    // reload and "copy link" lead back to the same row
+    linked = { kind, id: targetId };
+    writeHash();
     if (kind === "wp") {
       const shown = fold.issuesOnly && collectIssues(detail).length ? issueWpIds(detail) : null;
       revealFold(sortTreeByCode(detail.workpackages), targetId, fold, shown);
@@ -447,6 +492,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
         open,
         label: `${t(open ? "collapse" : "expand")} ${w.title}`,
         onToggle: () => {
+          dropLink();
           if (open) fold.open.delete(w.id);
           else fold.open.add(w.id);
           renderRefocus(render, () => document.getElementById(depTargetId("wp", w.id))?.querySelector("button.chev"));
@@ -581,6 +627,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
               title: fold.issuesOnly ? t("issuesOnlyOn") : t("issuesOnlyHint"),
               on: {
                 click: () => {
+                  dropLink();
                   fold.issuesOnly = !fold.issuesOnly;
                   renderRefocus(render, () => document.querySelector("button.badge.issue"));
                 },
@@ -687,6 +734,9 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       });
     };
 
+    const note = missing ? linkNote(missing) : null;
+    missing = null;
+
     const sortedTree = sortTreeByCode(d.workpackages);
     const shownTree = pruneTree(sortedTree, shownWps);
     const plan = placeMilestones(shownTree, d.milestones, (w) => !subsHidden(w) && (fold.open.has(w.id) || (!!shownWps && fold.issuesOnly)));
@@ -694,6 +744,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
     const workpackageActions = h(
       "div.actions",
       smallBtn(hasFoldedWp ? t("unfoldAll") : t("foldAll"), () => {
+        dropLink();
         if (hasFoldedWp) {
           expandableWps.forEach((w) => fold.open.add(w.id));
         } else {
@@ -703,6 +754,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       }),
       doneN
         ? smallBtn(doneToggleLabel(doneN, fold.doneOpen), () => {
+            dropLink();
             fold.doneOpen = !fold.doneOpen;
             renderRefocus(render, () => document.querySelector("button.tw-done-toggle"));
           }, "ghost.tw-done-toggle", { "aria-expanded": String(!!fold.doneOpen) })
@@ -737,6 +789,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       block(
         t("workpackages"),
         workpackageActions,
+        note,
         d.workpackages.length || d.milestones.length
           ? h("ul.tree.tw-tree", [h("li.tw-headrow", treeHead()), ...levelRows(sortedTree, shownWps, plan, rowOf), ...plan.tail.map(rowOf)])
           : h("p.empty", t("noWorkpackages")),
