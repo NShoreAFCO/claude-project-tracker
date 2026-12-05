@@ -799,6 +799,16 @@ export default {
   linkWorkpackageMissing: "Dieses Arbeitspaket ist nicht mehr in diesem Projekt (es wurde vielleicht gelöscht oder verschoben).",
   linkMilestoneMissing: "Dieser Meilenstein ist nicht mehr in diesem Projekt.",
   // /deep link
+  // project filters
+  wpFilterLabel: "Arbeitspakete filtern",
+  wpFilterPlaceholder: "Nach Code, Titel oder Beschreibung filtern",
+  wpFilterClearText: "Text löschen",
+  wpFilterInProgress: "In Arbeit",
+  wpFilterCount: "{n} von {m} Arbeitspaketen",
+  wpFilterEmpty: "Keine Arbeitspakete passen zu diesen Filtern.",
+  wpFilterClear: "Filter zurücksetzen",
+  wpFilterInDescription: "Treffer in der Beschreibung",
+  // /project filters
   // health
   healthState: { on_hold: "Pausiert", late: "Verspätet", at_risk: "Gefährdet", stalled: "Stockt", on_track: "Im Plan" },
   healthReason: {

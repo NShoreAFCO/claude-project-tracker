@@ -48,6 +48,12 @@ import {
   sortRefs,
   revealFold,
   revealTarget,
+  isInProgress,
+  searchWords,
+  matchesText,
+  matchesOnlyDescription,
+  filterTree,
+  markText,
 } from "./wp-tree.js";
 import { decisionDialog, baselineDialog } from "./gates-ui.js";
 
@@ -189,6 +195,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
     headExtra: tabs,
     fixed: true,
     onClose: () => {
+      cancelFilterEdit();
       window.removeEventListener("tracker:changed", onChanged);
       // only reset the URL if it still points at this project (close events fire asynchronously)
       if (location.hash.startsWith(`#/p/${encodeURIComponent(id)}`) && !document.querySelector("dialog[open]"))
@@ -235,6 +242,93 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
   }
   writeHash();
   // /deep link
+
+  // project filters
+  const bar = (filter ||= { q: "", inprog: false }); // the object writeHash reads: mutated, never replaced
+  let filterTimer = null;
+  let barView = null; // the active text / In progress filter of the tree being drawn, else null
+
+  function cancelFilterEdit() {
+    clearTimeout(filterTimer);
+    filterTimer = null;
+  }
+
+  /** Words, direct matches and shown rows (matches and ancestors) while the bar filters, else null. */
+  function barFilter(d) {
+    const words = searchWords(bar.q);
+    if (!words.length && !bar.inprog) return null;
+    const all = collectIssues(d);
+    const issues = fold.issuesOnly && all.length ? issuesByEntity(all) : null;
+    const test = (w) => (!bar.inprog || isInProgress(w)) && (!words.length || matchesText(w, words)) && (!issues || issues.has(w.id));
+    return { words, matches: new Set(flatten(d.workpackages).filter(test).map((w) => w.id)), shown: filterTree(d.workpackages, test) };
+  }
+
+  /** A link always shows its row: the filters go when they would hide it (milestone rows are not shown while filtering). */
+  function clearFilterFor(kind, targetId) {
+    const view = barFilter(detail);
+    if (!view || (kind === "wp" && view.shown.has(targetId))) return;
+    bar.q = "";
+    bar.inprog = false;
+    fold.issuesOnly = false;
+  }
+
+  /** The filter bar with the tree actions on its right; `redraw` rebuilds only the tree, so typing keeps the focus. */
+  function filterBar(actions, redraw) {
+    const input = h("input.wp-filter-input", {
+      type: "search",
+      "aria-label": t("wpFilterLabel"),
+      placeholder: t("wpFilterPlaceholder"),
+      autocomplete: "off",
+    });
+    input.value = bar.q;
+    const clearText = h(
+      "button.btn.small.ghost.wp-filter-clear",
+      { type: "button", "aria-label": t("wpFilterClearText"), on: { click: () => reset({ q: "" }) } },
+      "×",
+    );
+    const toggle = h(
+      "button.btn.small.ghost.wp-filter-inprog",
+      { type: "button", on: { click: () => apply({ inprog: !bar.inprog }) } },
+      t("wpFilterInProgress"),
+    );
+    const count = h("span.meta.wp-filter-count", { role: "status", "aria-live": "polite" });
+    const sync = (view, total) => {
+      clearText.hidden = !bar.q;
+      toggle.setAttribute("aria-pressed", String(!!bar.inprog));
+      count.textContent = view ? t("wpFilterCount", { n: view.matches.size, m: total }) : "";
+    };
+    /** A filter edit: the link has been used, the hash carries the new filter, the tree is rebuilt. */
+    function apply(change = {}) {
+      cancelFilterEdit();
+      Object.assign(bar, change);
+      linked = null;
+      writeHash();
+      redraw();
+    }
+    function reset(change) {
+      input.value = "";
+      apply(change);
+      input.focus();
+    }
+    input.addEventListener("input", () => {
+      // the value counts at once (a re-render keeps it), tree and hash follow after a pause
+      bar.q = input.value;
+      cancelFilterEdit();
+      filterTimer = setTimeout(() => apply(), 150);
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !input.value) return; // an empty field leaves Esc to the dialog
+      e.preventDefault();
+      e.stopPropagation();
+      reset({ q: "" });
+    });
+    return {
+      el: h("div.wp-filter-bar", h("div.wp-filter", h("div.wp-filter-field", input, clearText), toggle, count), actions),
+      sync,
+      reset,
+    };
+  }
+  // /project filters
 
   const cblock = (key, title, actions, ...content) => {
     const open = fold.blocks[key];
@@ -322,7 +416,10 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
     } else if (current.tab === "risks") {
       renderRisks(m.body, { detail, projectId: id, isCurrent: () => seq === renderSeq && current.tab === "risks" });
     } else {
+      // project filters: a reload while typing leaves the caret in the field
+      const typing = !!document.activeElement?.classList?.contains("wp-filter-input");
       clear(m.body, overview(detail));
+      if (typing) m.body.querySelector("input.wp-filter-input")?.focus();
       m.foot.append(
         ...[
           writeMenu(t("moreActions"), [
@@ -379,6 +476,8 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
     if (current.tab !== "overview") current = { tab: "overview", owner: null };
     // reload and "copy link" lead back to the same row
     linked = { kind, id: targetId };
+    cancelFilterEdit(); // project filters
+    clearFilterFor(kind, targetId);
     writeHash();
     if (kind === "wp") {
       const shown = fold.issuesOnly && collectIssues(detail).length ? issueWpIds(detail) : null;
@@ -436,13 +535,19 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
 
   /** True for a finished top-level work package whose sub-work packages the done toggle currently hides. */
   function subsHidden(w) {
-    return !fold.doneOpen && hasFoldableSubs(w) && detail.workpackages.some((x) => x.id === w.id);
+    // project filters: a match under a finished top-level work package shows
+    return !barView && !fold.doneOpen && hasFoldableSubs(w) && detail.workpackages.some((x) => x.id === w.id);
   }
 
   function wpNode(w, shown, plan, rowOf, depth) {
     const hidden = subsHidden(w);
     const leaf = !w.children?.length;
-    const open = !leaf && !hidden && (fold.open.has(w.id) || (shown && fold.issuesOnly));
+    // project filters: every shown parent is unfolded and has no chevron; the fold state waits for the filter to go
+    const open = barView
+      ? !leaf && w.children.some((c) => shown.has(c.id))
+      : !leaf && !hidden && (fold.open.has(w.id) || (shown && fold.issuesOnly));
+    const words = barView?.words ?? [];
+    const matched = !!barView?.matches.has(w.id);
     let slider = null;
     const doneBtn = markDoneRowButton(id, w);
     if (leaf) {
@@ -488,7 +593,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       depth,
       id: depTargetId("wp", w.id),
       fold: {
-        leaf: leaf || hidden, // hidden sub-work packages: no chevron, the toolbar toggle shows them
+        leaf: leaf || hidden || !!barView, // hidden sub-work packages: no chevron, the toolbar toggle shows them
         open,
         label: `${t(open ? "collapse" : "expand")} ${w.title}`,
         onToggle: () => {
@@ -498,9 +603,10 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
           renderRefocus(render, () => document.getElementById(depTargetId("wp", w.id))?.querySelector("button.chev"));
         },
       },
-      code: w.code,
-      title: w.title,
+      code: matched && w.code ? markText(w.code, words) : w.code,
+      title: matched ? markText(w.title, words) : w.title,
       badges: [
+        matched && matchesOnlyDescription(w, words) ? h("span.meta.wp-filter-desc", t("wpFilterInDescription")) : null,
         w.effective_category ? catChip("w", w.effective_category, !w.category && !!w.effective_category) : null,
         w.is_human ? h("span.badge.human", { title: t("human"), "aria-label": t("human") }, "👤") : null,
         w.locked ? h("span.badge.locked", { title: t("lockedBy", { name }) }, "🔒 ", t("locked")) : null,
@@ -540,6 +646,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
         w.description_md ? h("details.blocked", h("summary", t("description")), mdBlock(w.description_md)) : null,
       ].filter(Boolean),
     });
+    if (barView && !matched) row.classList.add("tw-context"); // project filters: shown only as an ancestor
     return wpItem(depth, row, !leaf && open ? h("ul", levelRows(w.children, shown, plan, rowOf, depth + 1)) : null);
   }
 
@@ -577,6 +684,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
     const wpTitle = Object.fromEntries(allWps.map((w) => [w.id, wpName(w)]));
     const allIssues = collectIssues(d);
     const shownWps = fold.issuesOnly && allIssues.length ? issueWpIds(d) : null;
+    barView = null; // project filters: the tree actions below are those of the unfiltered tree
     // sub-work packages of done top-level work packages are hidden while the done toggle is off: Expand all skips them
     const hiddenIds = new Set(fold.doneOpen ? [] : flatten(d.workpackages.filter(hasFoldableSubs).flatMap((w) => w.children)).map((w) => w.id));
     const expandableWps = allWps.filter((w) => w.children?.length && !hiddenIds.has(w.id) && !subsHidden(w));
@@ -738,30 +846,62 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
     missing = null;
 
     const sortedTree = sortTreeByCode(d.workpackages);
-    const shownTree = pruneTree(sortedTree, shownWps);
-    const plan = placeMilestones(shownTree, d.milestones, (w) => !subsHidden(w) && (fold.open.has(w.id) || (!!shownWps && fold.issuesOnly)));
 
+    const foldAllBtn = smallBtn(hasFoldedWp ? t("unfoldAll") : t("foldAll"), () => {
+      dropLink();
+      if (hasFoldedWp) {
+        expandableWps.forEach((w) => fold.open.add(w.id));
+      } else {
+        fold.open.clear();
+      }
+      render();
+    });
+    const doneToggle = doneN
+      ? smallBtn(doneToggleLabel(doneN, fold.doneOpen), () => {
+          dropLink();
+          fold.doneOpen = !fold.doneOpen;
+          renderRefocus(render, () => document.querySelector("button.tw-done-toggle"));
+        }, "ghost.tw-done-toggle", { "aria-expanded": String(!!fold.doneOpen) })
+      : null;
     const workpackageActions = h(
       "div.actions",
-      smallBtn(hasFoldedWp ? t("unfoldAll") : t("foldAll"), () => {
-        dropLink();
-        if (hasFoldedWp) {
-          expandableWps.forEach((w) => fold.open.add(w.id));
-        } else {
-          fold.open.clear();
-        }
-        render();
-      }),
-      doneN
-        ? smallBtn(doneToggleLabel(doneN, fold.doneOpen), () => {
-            dropLink();
-            fold.doneOpen = !fold.doneOpen;
-            renderRefocus(render, () => document.querySelector("button.tw-done-toggle"));
-          }, "ghost.tw-done-toggle", { "aria-expanded": String(!!fold.doneOpen) })
-        : null,
+      foldAllBtn,
+      doneToggle,
       writeBtn(`+ ${t("addWorkpackage")}`, () => wpForm(id, null, d.workpackages, null, d.milestones), "secondary"),
       writeBtn(`+ ${t("addMilestone")}`, () => milestoneForm(id, null, detail.workpackages), "secondary"),
     );
+
+    // project filters: only this box is rebuilt on a filter edit
+    const treeBox = h("div.wp-tree-box");
+    const filters = filterBar(workpackageActions, () => {
+      note?.remove();
+      drawTree();
+    });
+    function drawTree() {
+      barView = barFilter(d);
+      const shown = barView ? barView.shown : shownWps;
+      const shownTree = pruneTree(sortedTree, shown);
+      // milestones and gates are not work packages: hidden while the bar filters
+      const plan = placeMilestones(
+        shownTree,
+        barView ? [] : d.milestones,
+        (w) => !!barView || (!subsHidden(w) && (fold.open.has(w.id) || (!!shownWps && fold.issuesOnly))),
+      );
+      filters.sync(barView, allWps.length);
+      // folding has no effect on a filtered tree
+      for (const b of [foldAllBtn, doneToggle]) if (b) b.disabled = !!barView;
+      let content;
+      if (barView && !barView.matches.size)
+        content = [
+          h("p.empty", t("wpFilterEmpty")),
+          h("button.btn.small.secondary.wp-filter-reset", { type: "button", on: { click: () => filters.reset({ q: "", inprog: false }) } }, t("wpFilterClear")),
+        ];
+      else if (d.workpackages.length || d.milestones.length)
+        content = h("ul.tree.tw-tree", [h("li.tw-headrow", treeHead()), ...levelRows(sortedTree, shown, plan, rowOf), ...plan.tail.map(rowOf)]);
+      else content = h("p.empty", t("noWorkpackages"));
+      clear(treeBox, content);
+    }
+    drawTree();
 
     return h(
       "div",
@@ -786,14 +926,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       objectivesBlock(p),
       closureBlocks,
       copies,
-      block(
-        t("workpackages"),
-        workpackageActions,
-        note,
-        d.workpackages.length || d.milestones.length
-          ? h("ul.tree.tw-tree", [h("li.tw-headrow", treeHead()), ...levelRows(sortedTree, shownWps, plan, rowOf), ...plan.tail.map(rowOf)])
-          : h("p.empty", t("noWorkpackages")),
-      ),
+      block(t("workpackages"), null, filters.el, note, treeBox),
       cblock(
         "description",
         t("description"),

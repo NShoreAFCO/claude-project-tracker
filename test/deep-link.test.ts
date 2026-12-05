@@ -195,13 +195,17 @@ describe("opening a project at a row", () => {
     expect(loc.hash).toBe("#/p/alpha");
   });
 
-  it("folding and tab changes drop the target but keep the filter", async () => {
-    const m = await open("#/p/alpha?wp=b111&q=beta&inprog=1");
-    expect(loc.hash).toBe("#/p/alpha?wp=b111&q=beta&inprog=1");
+  it("folding drops the target", async () => {
+    await open("#/p/alpha?wp=b111");
     dispatch(doc, row("wp", "b")!.querySelector("button.chev")!, "click");
-    expect(loc.hash).toBe("#/p/alpha?q=beta&inprog=1");
+    expect(loc.hash).toBe("#/p/alpha");
+  });
+
+  it("tab changes drop the target but keep the filter", async () => {
+    const m = await open("#/p/alpha?wp=b111&q=deep&inprog=1");
+    expect(loc.hash).toBe("#/p/alpha?wp=b111&q=deep&inprog=1");
     dispatch(doc, button(m, "Risks & deviations"), "click");
-    expect(loc.hash).toBe("#/p/alpha/risks?q=beta&inprog=1");
+    expect(loc.hash).toBe("#/p/alpha/risks?q=deep&inprog=1");
   });
 
   it("close puts the base hash back", async () => {
