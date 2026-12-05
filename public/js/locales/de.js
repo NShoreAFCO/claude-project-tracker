@@ -809,6 +809,11 @@ export default {
   wpFilterClear: "Filter zurücksetzen",
   wpFilterInDescription: "Treffer in der Beschreibung",
   // /project filters
+  // task panel
+  taskPanelNoDescription: "Noch keine Beschreibung.",
+  taskPanelHasDescription: "(mit Beschreibung)",
+  taskPanelDocs: "Angehängte Dokumente",
+  // /task panel
   // health
   healthState: { on_hold: "Pausiert", late: "Verspätet", at_risk: "Gefährdet", stalled: "Stockt", on_track: "Im Plan" },
   healthReason: {

@@ -56,6 +56,7 @@ import {
   markText,
 } from "./wp-tree.js";
 import { decisionDialog, baselineDialog } from "./gates-ui.js";
+import { taskName, panelParts, closeTaskPanel } from "./task-panel.js";
 
 /** Re-renders, then puts keyboard focus back on the control that was toggled (the render replaces it). */
 export function renderRefocus(render, find) {
@@ -133,10 +134,17 @@ export function logProgressRowButton(projectId, tree, w) {
 /** Whether the caller may mark this work package done (the work package itself must pass `canMarkDone` as well). */
 export const canMarkDoneNow = (w) => canMarkDone(w) && can(w.verification === "sign_off" ? "verify_sign_off" : "write");
 
-/** Visible "Mark done" button of a work package at 100 % (null when it cannot be marked done or the caller may not). */
-export function markDoneRowButton(projectId, w) {
+/**
+ * Visible "Mark done" button of a work package at 100 % (null when it cannot be marked done or the caller may not).
+ * `before` runs ahead of the dialog (the task panel closes itself there).
+ */
+export function markDoneRowButton(projectId, w, before = null) {
   if (!canMarkDoneNow(w)) return null;
-  return h("button.btn.small.secondary.row-mark-done", { type: "button", on: { click: () => markCompleteDialog(projectId, w) } }, t("markComplete"));
+  const click = () => {
+    before?.();
+    markCompleteDialog(projectId, w);
+  };
+  return h("button.btn.small.secondary.row-mark-done", { type: "button", on: { click } }, t("markComplete"));
 }
 
 /** The URL the project dialog was opened from; closing it puts this back instead of `#/`. */
@@ -195,6 +203,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
     headExtra: tabs,
     fixed: true,
     onClose: () => {
+      closeTaskPanel(); // task panel
       cancelFilterEdit();
       window.removeEventListener("tracker:changed", onChanged);
       // only reset the URL if it still points at this project (close events fire asynchronously)
@@ -389,7 +398,10 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
   }
 
   let renderSeq = 0;
+  // task panel: after Edit or Mark complete from a panel the reload's render puts the focus back on that name
+  let refocusWp = null;
   function render() {
+    closeTaskPanel(); // task panel: a render replaces the rows it points at
     const seq = ++renderSeq;
     const p = detail.project;
     m.heading.replaceChildren(...headingNodes(p, detail.health));
@@ -420,6 +432,10 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       const typing = !!document.activeElement?.classList?.contains("wp-filter-input");
       clear(m.body, overview(detail));
       if (typing) m.body.querySelector("input.wp-filter-input")?.focus();
+      // task panel
+      const nameBtn = refocusWp && !typing ? document.getElementById(depTargetId("wp", refocusWp))?.querySelector("button.tw-name") : null;
+      refocusWp = null;
+      nameBtn?.focus();
       m.foot.append(
         ...[
           writeMenu(t("moreActions"), [
@@ -604,7 +620,8 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
         },
       },
       code: matched && w.code ? markText(w.code, words) : w.code,
-      title: matched ? markText(w.title, words) : w.title,
+      // task panel: the name opens the detail
+      name: taskName(w, matched ? markText(w.title, words) : w.title, () => panelFill(w)),
       badges: [
         matched && matchesOnlyDescription(w, words) ? h("span.meta.wp-filter-desc", t("wpFilterInDescription")) : null,
         w.effective_category ? catChip("w", w.effective_category, !w.category && !!w.effective_category) : null,
@@ -643,20 +660,52 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
         w.blocked_by ? h("div.blocked", `${t("blockedBy")}: `, blockedLabel(w.blocked_by), blockedAge(w)) : null,
         w.waiting_reason ? h("div.blocked", `${t("fWaitingReason")}: ${w.waiting_reason}`) : null,
         w.drop_reason ? h("div.blocked", `${t("fDropReason")}: ${w.drop_reason}`) : null,
-        w.description_md ? h("details.blocked", h("summary", t("description")), mdBlock(w.description_md)) : null,
       ].filter(Boolean),
     });
     if (barView && !matched) row.classList.add("tw-context"); // project filters: shown only as an ancestor
     return wpItem(depth, row, !leaf && open ? h("ul", levelRows(w.children, shown, plan, rowOf, depth + 1)) : null);
   }
 
+  // task panel
+  /** Parts of a work package's panel, built when it opens. Edit and Mark complete close it first, focus on the name. */
+  function panelFill(w) {
+    const leave = () => {
+      refocusWp = w.id;
+      closeTaskPanel({ focus: true });
+    };
+    return panelParts(w, {
+      titleId: `wp-panel-${w.id}-title`,
+      md: mdBlock,
+      status: statusChip(w.status),
+      verified: w.status === "done" ? verifiedText(w) : "",
+      docs: detail.context_index.filter((d) => d.owner_kind === "workpackage" && d.owner_id === w.id),
+      onOpenDoc: (d) => {
+        closeTaskPanel();
+        setTab("context", { owner_kind: "workpackage", owner_id: w.id });
+        openDocViewer(d.id);
+      },
+      actions: [
+        markDoneRowButton(id, w, leave),
+        writeBtn(t("edit"), () => {
+          leave();
+          wpForm(id, w, detail.workpackages, null, detail.milestones);
+        }),
+      ],
+      onClose: () => closeTaskPanel({ focus: true }),
+    });
+  }
+  // /task panel
+
+  /** "Verified by {name} on {date}", or "" while nobody has verified it. */
+  function verifiedText(w) {
+    if (!w.verified_by || !w.verified_at) return "";
+    return t("verifiedTip", { name: personNames.get(w.verified_by) || w.verified_by, date: fmtDate(String(w.verified_at).slice(0, 10)) });
+  }
+
   /** Verified (person + date) or done-but-unverified (legacy rows, verification required). */
   function verifyBadge(w) {
     if (w.verified_by && w.verified_at) {
-      const tip = t("verifiedTip", {
-        name: personNames.get(w.verified_by) || w.verified_by,
-        date: fmtDate(String(w.verified_at).slice(0, 10)),
-      });
+      const tip = verifiedText(w);
       return h("span.badge.verified", { title: tip, "aria-label": tip }, "✔");
     }
     if (w.status === "done" && w.verification && w.verification !== "none")
@@ -878,6 +927,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       drawTree();
     });
     function drawTree() {
+      closeTaskPanel(); // task panel
       barView = barFilter(d);
       const shown = barView ? barView.shown : shownWps;
       const shownTree = pruneTree(sortedTree, shown);
