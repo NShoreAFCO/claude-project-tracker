@@ -16,6 +16,8 @@ import { markDoneRowButton } from "../public/js/project.js";
 import { canMarkDone, slimMilestoneRow } from "../public/js/wp-tree.js";
 // @ts-expect-error untyped JS module
 import * as dom from "../public/js/dom.js";
+// @ts-expect-error untyped JS module
+import { panelParts } from "../public/js/task-panel.js";
 
 const rect = (left: number, top: number, width = 30, height = 24) => ({ left, top, width, height, right: left + width, bottom: top + height });
 
@@ -149,16 +151,59 @@ describe("Mark complete on a finished work package", () => {
       expect(markCompleteDialog).toHaveBeenLastCalledWith("proj", w);
     }
   });
-  it("no button for done, dropped, below 100 % or without the right", () => {
-    expect(markDoneRowButton("proj", leaf({ status: "done" }))).toBeNull();
-    expect(markDoneRowButton("proj", leaf({ status: "dropped" }))).toBeNull();
-    expect(markDoneRowButton("proj", leaf({ progress: 60 }))).toBeNull();
-    state.write = false;
-    expect(markDoneRowButton("proj", leaf())).toBeNull();
+  it("nothing for done, dropped or below 100 %, also for a viewer", () => {
+    for (const write of [true, false]) {
+      state.write = write;
+      expect(markDoneRowButton("proj", leaf({ status: "done" }))).toBeNull();
+      expect(markDoneRowButton("proj", leaf({ status: "dropped" }))).toBeNull();
+      expect(markDoneRowButton("proj", leaf({ progress: 60 }))).toBeNull();
+      expect(markDoneRowButton("proj", parent({ effective_progress: 80 }))).toBeNull();
+    }
   });
-  it("a sign-off work package needs the sign-off right, not write", () => {
+  const dm = { decision_maker: { id: "d", name: "Dana Decider" } };
+  const note = (w: object, project: object = dm) => {
+    const el = markDoneRowButton("proj", w, null, project);
+    expect(el.classList.contains("row-done-why")).toBe(true);
+    expect(el.classList.contains("meta")).toBe(true);
+    return el.textContent;
+  };
+  it("a viewer reads that an editor has to mark it done", () => {
+    state.write = false;
     state.sign = false;
-    expect(markDoneRowButton("proj", leaf({ verification: "sign_off" }))).toBeNull();
-    expect(markDoneRowButton("proj", leaf({ verification: "review" }))).not.toBeNull();
+    expect(note(leaf())).toBe("Ready to close: waits for an editor to mark it done.");
+  });
+  it("an editor on a sign-off work package reads who signs off", () => {
+    state.sign = false;
+    const w = leaf({ verification: "sign_off" });
+    expect(note(w)).toBe("Ready to close: needs sign-off by Dana Decider.");
+    for (const project of [{}, { decision_maker: null }, { decision_maker: { text: "the board" } }])
+      expect(note(w, project)).toBe("Ready to close: needs sign-off by a decider.");
+  });
+  it("an editor gets the button without verification or with a review", () => {
+    state.sign = false;
+    for (const verification of ["none", "review"])
+      expect(markDoneRowButton("proj", leaf({ verification }), null, dm).textContent).toBe("Mark complete");
+  });
+  it("a decider gets the button on a sign-off work package", () => {
+    expect(markDoneRowButton("proj", leaf({ verification: "sign_off" }), null, dm).textContent).toBe("Mark complete");
+  });
+  it("a gate lock comes first, for every caller, naming the gate by code or title", () => {
+    const w = leaf({ locked: true, verification: "sign_off" });
+    const gate = { unlocks: ["a"], reached_at: null, title: "Release" };
+    expect(note(w, { ...dm, milestones: [gate] })).toBe("Ready to close once gate Release is open.");
+    state.write = false;
+    state.sign = false;
+    expect(note(w, { milestones: [{ ...gate, code: "G1" }] })).toBe("Ready to close once gate G1 is open.");
+  });
+  it("the task panel shows the same note in its actions row", () => {
+    state.write = false;
+    const parts = panelParts(leaf({ title: "A" }), {
+      titleId: "x",
+      md: () => dom.h("div"),
+      status: dom.h("span"),
+      actions: [markDoneRowButton("proj", leaf(), () => {}, dm)],
+      onClose: () => {},
+    });
+    expect(parts.actions.querySelector(".row-done-why").textContent).toBe("Ready to close: waits for an editor to mark it done.");
   });
 });

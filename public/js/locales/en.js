@@ -809,6 +809,12 @@ export default {
   taskPanelHasDescription: "(has description)",
   taskPanelDocs: "Attached documents",
   // /task panel
+  // close reason
+  closeWaitsGate: "Ready to close once gate {gate} is open.",
+  closeWaitsSignOffBy: "Ready to close: needs sign-off by {name}.",
+  closeWaitsSignOff: "Ready to close: needs sign-off by a decider.",
+  closeWaitsEditor: "Ready to close: waits for an editor to mark it done.",
+  // /close reason
   // health
   healthState: { on_hold: "On hold", late: "Late", at_risk: "At risk", stalled: "Stalled", on_track: "On track" },
   healthReason: {

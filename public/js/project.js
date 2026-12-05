@@ -132,13 +132,36 @@ export function logProgressRowButton(projectId, tree, w) {
 }
 
 /** Whether the caller may mark this work package done (the work package itself must pass `canMarkDone` as well). */
-export const canMarkDoneNow = (w) => canMarkDone(w) && can(w.verification === "sign_off" ? "verify_sign_off" : "write");
+export const canMarkDoneNow = (w) => canMarkDone(w) && !w.locked && can(w.verification === "sign_off" ? "verify_sign_off" : "write");
+
+/** The open gate that locks this work package (undefined when none is found). */
+const lockingGate = (w, milestones) => milestones?.find((ms) => ms.unlocks?.includes(w.id) && ms.reached_at === null);
 
 /**
- * Visible "Mark done" button of a work package at 100 % (null when it cannot be marked done or the caller may not).
- * `before` runs ahead of the dialog (the task panel closes itself there).
+ * Why a work package at 100 % cannot be closed by the caller: `{ key, vars }` for `t`, or null (it is not ready, or
+ * the caller may close it). `project` carries `decision_maker` and `milestones`.
  */
-export function markDoneRowButton(projectId, w, before = null) {
+export function markDoneReason(w, project = {}) {
+  if (!canMarkDone(w) || canMarkDoneNow(w)) return null;
+  if (w.locked) {
+    const gate = lockingGate(w, project.milestones);
+    return { key: "closeWaitsGate", vars: { gate: gate?.code || gate?.title || "" } };
+  }
+  if (w.verification === "sign_off") {
+    // a decision maker that is only free text has no `name`
+    const name = project.decision_maker?.name;
+    return name ? { key: "closeWaitsSignOffBy", vars: { name } } : { key: "closeWaitsSignOff", vars: {} };
+  }
+  return { key: "closeWaitsEditor", vars: {} };
+}
+
+/**
+ * Visible "Mark done" button of a work package at 100 %, or the note saying why the caller cannot close it (null below
+ * 100 %, when done or dropped). `before` runs ahead of the dialog (the task panel closes itself there).
+ */
+export function markDoneRowButton(projectId, w, before = null, project = {}) {
+  const reason = markDoneReason(w, project);
+  if (reason) return h("span.meta.row-done-why", t(reason.key, reason.vars));
   if (!canMarkDoneNow(w)) return null;
   const click = () => {
     before?.();
@@ -565,7 +588,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
     const words = barView?.words ?? [];
     const matched = !!barView?.matches.has(w.id);
     let slider = null;
-    const doneBtn = markDoneRowButton(id, w);
+    const doneBtn = markDoneRowButton(id, w, null, closeContext());
     if (leaf) {
       // read-only slider: changes go through "Log progress" (visible button) or "Adjust progress" (menu), spec F7
       const input = h("input", {
@@ -590,7 +613,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       w.start_date || w.end_date
         ? h("span.meta", `${fmtDate(w.start_date)} – ${fmtDate(w.end_date)}`, " ", lateChip(lateness(w.end_date, w.status)))
         : null;
-    const lockingMilestone = w.locked ? detail.milestones.find((ms) => ms.unlocks?.includes(w.id) && ms.reached_at === null) : null;
+    const lockingMilestone = w.locked ? lockingGate(w, detail.milestones) : null;
     const name = lockingMilestone?.title || "";
     const schedMeta = scheduleMeta(w).filter((n) => !n.classList.contains("critical"));
     if (w.effort_planned_pd != null || w.effort_actual_pd != null)
@@ -666,6 +689,9 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
     return wpItem(depth, row, !leaf && open ? h("ul", levelRows(w.children, shown, plan, rowOf, depth + 1)) : null);
   }
 
+  /** What the "why can't I close this" note needs from the loaded project. */
+  const closeContext = () => ({ decision_maker: detail.project.decision_maker, milestones: detail.milestones });
+
   // task panel
   /** Parts of a work package's panel, built when it opens. Edit and Mark complete close it first, focus on the name. */
   function panelFill(w) {
@@ -685,7 +711,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
         openDocViewer(d.id);
       },
       actions: [
-        markDoneRowButton(id, w, leave),
+        markDoneRowButton(id, w, leave, closeContext()),
         writeBtn(t("edit"), () => {
           leave();
           wpForm(id, w, detail.workpackages, null, detail.milestones);
