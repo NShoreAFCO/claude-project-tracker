@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { dispatch, installFakeDom, type FDoc, type FEl } from "./fake-dom";
+import { installFakeDom, type FDoc, type FEl } from "./fake-dom";
 
 // @ts-expect-error plain browser module without types
 import { t } from "../public/js/i18n.js";
@@ -191,11 +191,9 @@ describe("splitWork", () => {
 
 describe("myWorkSections", () => {
   let doc: FDoc;
-  let onOpen: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     doc = installFakeDom();
-    onOpen = vi.fn();
   });
 
   const render = (
@@ -207,7 +205,6 @@ describe("myWorkSections", () => {
   ) => {
     const root = myWorkSections(data, {
       today: "2026-01-10",
-      onOpen,
     }) as FEl;
     doc.body.append(root);
     return root;
@@ -345,18 +342,55 @@ describe("myWorkSections", () => {
     expect(section.querySelector("span.mw-count")!.textContent).toBe("20");
   });
 
-  it("opens the project once when a link is clicked", () => {
+  const hrefs = (root: FEl, key: string) =>
+    sectionOf(root, key)
+      .querySelectorAll("a.mw-link")
+      .map((a) => a.getAttribute("href"));
+
+  it("links work package rows to the work package, without a click handler", () => {
     const root = render({
       gates: [],
-      wps: [wp("click", { end_date: "2026-01-10" })],
+      wps: [
+        wp("o", { end_date: "2026-01-09" }),
+        wp("d", { end_date: "2026-01-10" }),
+        wp("b 1", { status: "blocked" }),
+      ],
       recent: [],
     });
-    const button = root.querySelector("button.mw-link")!;
 
-    dispatch(doc, button, "click");
+    expect(hrefs(root, "overdue")).toEqual(["#/p/project-o?wp=o"]);
+    expect(hrefs(root, "due14")).toEqual(["#/p/project-d?wp=d"]);
+    expect(hrefs(root, "blocked")).toEqual(["#/p/project-b%201?wp=b%201"]);
+    expect(root.querySelectorAll("button")).toHaveLength(0);
+    expect(root.querySelector("a.mw-link")!.listenerCount("click")).toBe(0);
+  });
 
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(onOpen).toHaveBeenCalledWith("project-click");
+  it("links a decision to its gate", () => {
+    const root = render({ gates: [gate("g")], wps: [], recent: [] });
+
+    expect(hrefs(root, "decisions")).toEqual(["#/p/project-g?ms=milestone-g"]);
+  });
+
+  it("links a recent change to its row, else to the project", () => {
+    const root = render({
+      gates: [],
+      wps: [],
+      recent: [
+        recent(5, { entity: "workpackage", entity_id: "w5" }),
+        recent(4, { entity: "workpackage", entity_id: "gone", wp_code: null }),
+        recent(3, { entity: "milestone", entity_id: "m3", wp_code: null }),
+        recent(2, { entity: "project", entity_id: "project-2", wp_code: null }),
+        recent(1, { entity: "risk", entity_id: "r1", wp_code: null }),
+      ],
+    });
+
+    expect(hrefs(root, "recent")).toEqual([
+      "#/p/project-5?wp=w5",
+      "#/p/project-4",
+      "#/p/project-3?ms=m3",
+      "#/p/project-2",
+      "#/p/project-1",
+    ]);
   });
 
   it("keeps markup-like titles as text and does not use innerHTML", () => {

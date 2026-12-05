@@ -272,12 +272,7 @@ export async function renderMyWork(main, state) {
     }
     if (droppedNow()) return;
     const today = new Date().toISOString().slice(0, 10);
-    const sections = myWorkSections(data, {
-      today,
-      onOpen: (id) => {
-        location.hash = `#/p/${encodeURIComponent(id)}`;
-      },
-    });
+    const sections = myWorkSections(data, { today });
     if (recentError) {
       const empty = sections.querySelectorAll("section.mw-section")[4]?.querySelector("p.empty");
       if (empty) {

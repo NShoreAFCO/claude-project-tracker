@@ -218,6 +218,14 @@ describe("saved views on My work", () => {
     expect(main.querySelectorAll("button.mydash-down")).toHaveLength(2);
   });
 
+  it("renders the rows as links to the work package and the gate", async () => {
+    api.myWps.mockResolvedValue([{ id: "w1", project_id: "a", project_title: "A", code: "1", title: "One", status: "blocked", end_date: null }]);
+    api.openGates.mockResolvedValue([{ milestone_id: "g1", project_id: "a", project_title: "A", title: "Gate", due_date: null, reached: true }]);
+    await renderMyWork(main, { projects: [] });
+    expect(main.querySelectorAll("a.mw-link").map((a) => a.getAttribute("href"))).toEqual(["#/p/a?ms=g1", "#/p/a?wp=w1"]);
+    expect(g.location.hash).toBe("#/work");
+  });
+
   it("still shows the sections when the prefs cannot be loaded", async () => {
     api.getDashboardPrefs.mockRejectedValue(new Error("nope"));
     await renderMyWork(main, { projects: [] });

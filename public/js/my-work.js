@@ -2,6 +2,7 @@ import { h, statusChip } from "./dom.js";
 import { t, fmtDate, fmtDateTime } from "./i18n.js";
 import { lateness, lateChip } from "./lateness.js";
 import { compareCode } from "./order.js";
+import { wpHash, msHash, projectLink } from "./links.js";
 
 export const SECTIONS = ["decisions", "overdue", "due14", "blocked", "recent"];
 
@@ -62,25 +63,24 @@ export function splitWork(wps, today) {
   return result;
 }
 
-const projectButton = (projectId, onOpen, ...children) =>
-  h(
-    "button.mw-link",
-    {
-      type: "button",
-      on: { click: () => onOpen(projectId) },
-    },
-    children,
-  );
+// A row is a real link (hash navigation opens the project), so middle-click and "copy link" work.
+const rowLink = (href, ...children) => h("a.mw-link", { href }, children);
 
-const row = (projectId, button) =>
-  h("li.mw-row", { dataset: { project: projectId } }, button);
+const row = (projectId, link) =>
+  h("li.mw-row", { dataset: { project: projectId } }, link);
 
-const decisionRow = (gate, onOpen) =>
+/** A recent change links to the row it names, when it names one that still exists; anything else to the project. */
+const recentHref = (event) => {
+  if (event.entity === "workpackage" && event.wp_code != null) return wpHash(event.project_id, event.entity_id);
+  if (event.entity === "milestone") return msHash(event.project_id, event.entity_id);
+  return projectLink(event.project_id);
+};
+
+const decisionRow = (gate) =>
   row(
     gate.project_id,
-    projectButton(
-      gate.project_id,
-      onOpen,
+    rowLink(
+      msHash(gate.project_id, gate.milestone_id),
       h("span.mw-title", gate.title),
       h("span.mw-project", gate.project_title),
       h(
@@ -91,12 +91,11 @@ const decisionRow = (gate, onOpen) =>
     ),
   );
 
-const workPackageRow = (wp, onOpen) =>
+const workPackageRow = (wp) =>
   row(
     wp.project_id,
-    projectButton(
-      wp.project_id,
-      onOpen,
+    rowLink(
+      wpHash(wp.project_id, wp.id),
       h("span.mw-code", wp.code),
       h("span.mw-title", wp.title),
       h("span.mw-project", wp.project_title),
@@ -106,12 +105,11 @@ const workPackageRow = (wp, onOpen) =>
     ),
   );
 
-const recentRow = (event, onOpen) =>
+const recentRow = (event) =>
   row(
     event.project_id,
-    projectButton(
-      event.project_id,
-      onOpen,
+    rowLink(
+      recentHref(event),
       h("span.mw-date", fmtDateTime(event.ts)),
       h("span.mw-person", event.person_name || event.actor),
       h("span.mw-project", event.project_title),
@@ -132,10 +130,10 @@ const renderSection = (key, rows) =>
 
 /**
  * @param {{ gates: object[], wps: object[], recent: object[] }} data
- * @param {{ today: string, onOpen: (projectId: string) => void }} opts
+ * @param {{ today: string }} opts
  * @returns {HTMLElement} div.my-work with one section.mw-section per SECTIONS entry, in that order
  */
-export function myWorkSections(data, { today, onOpen }) {
+export function myWorkSections(data, { today }) {
   const work = splitWork(data?.wps ?? [], today);
 
   const decisions = [...(data?.gates ?? [])].sort(
@@ -151,11 +149,11 @@ export function myWorkSections(data, { today, onOpen }) {
     .slice(0, 20);
 
   const rows = {
-    decisions: decisions.map((gate) => decisionRow(gate, onOpen)),
-    overdue: work.overdue.map((wp) => workPackageRow(wp, onOpen)),
-    due14: work.due14.map((wp) => workPackageRow(wp, onOpen)),
-    blocked: work.blocked.map((wp) => workPackageRow(wp, onOpen)),
-    recent: recent.map((event) => recentRow(event, onOpen)),
+    decisions: decisions.map(decisionRow),
+    overdue: work.overdue.map(workPackageRow),
+    due14: work.due14.map(workPackageRow),
+    blocked: work.blocked.map(workPackageRow),
+    recent: recent.map(recentRow),
   };
 
   return h(
