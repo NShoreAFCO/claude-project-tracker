@@ -11,7 +11,8 @@ const api = vi.hoisted(() => ({ persons: vi.fn(), projects: vi.fn() }));
 vi.mock("../public/js/api.js", async (orig) => ({ ...(await orig<object>()), api }));
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock("../public/js/dom.js", async (orig) => ({ ...(await orig<object>()), toastError }));
-vi.mock("../public/js/access.js", async (orig) => ({ ...(await orig<object>()), can: () => true, getMe: () => null }));
+const getMe = vi.hoisted(() => vi.fn((): { id: string } | null => null));
+vi.mock("../public/js/access.js", async (orig) => ({ ...(await orig<object>()), can: () => true, getMe }));
 // @ts-expect-error untyped JS module
 import { renderPeople, peopleHash, peopleProject } from "../public/js/people.js";
 // @ts-expect-error untyped JS module
@@ -155,9 +156,41 @@ describe("person pickers", () => {
     ]);
   });
 
-  it("mark complete groups the verifier", async () => {
-    void markCompleteDialog("p1", { id: "w", title: "W", verification: "review", version: 1 });
+  it("project form: owner, sponsor and decision maker survive the grouping", async () => {
+    // one from each group, so both ways of leaving the select are covered
+    const project = {
+      id: "p1",
+      title: "Alpha",
+      status: "active",
+      owner: { person_id: "c" },
+      sponsor: { person_id: "a" },
+      decision_maker: { person_id: "b" },
+      version: 1,
+    };
+    void projectForm(project);
+    await vi.waitFor(() => expect(doc.body.querySelector("select[name=owner]")).not.toBeNull());
+    expect(["owner", "sponsor", "decision_maker"].map((name) => field(name).value)).toEqual(["c", "a", "b"]);
+  });
+
+  it("work package form: owner and verifier survive the grouping", async () => {
+    const wp = { id: "w", title: "W", status: "done", verification: "review", owner: { person_id: "c" }, verified_by: "b", version: 1 };
+    void wpForm("p1", wp, []);
+    await vi.waitFor(() => expect(doc.body.querySelector("select[name=owner]")).not.toBeNull());
+    expect(field("owner").value).toBe("c");
+    expect(field("verified_by").value).toBe("b");
+  });
+
+  it("mark complete groups the verifier and keeps the preselected one", async () => {
+    void markCompleteDialog("p1", { id: "w", title: "W", verification: "sign_off", verified_by: "b", version: 1 });
     await vi.waitFor(() => expect(doc.body.querySelector("select[name=verified_by]")).not.toBeNull());
     expect(groups(field("verified_by"))).toEqual(grouped);
+    expect(field("verified_by").value).toBe("b");
+  });
+
+  it("mark complete preselects the signed-in person", async () => {
+    getMe.mockReturnValueOnce({ id: "a" });
+    void markCompleteDialog("p1", { id: "w", title: "W", verification: "sign_off", version: 1 });
+    await vi.waitFor(() => expect(doc.body.querySelector("select[name=verified_by]")).not.toBeNull());
+    expect(field("verified_by").value).toBe("a");
   });
 });
