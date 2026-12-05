@@ -93,6 +93,9 @@ export const api = {
   // my work
   myRecent: (params = {}) => request("GET", `/api/me/recent${q(params)}`),
   // /my work
+  // ready to close
+  readyWps: (params = {}) => request("GET", `/api/workpackages/ready${q(params)}`),
+  // /ready to close
   /** Raw report fetch (pdf: a Blob; md/html: text). Throws ApiError, e.g. 503 pdf_unavailable. */
   report: async (id, format) => {
     const res = await fetch(`/api/projects/${encodeURIComponent(id)}/report?format=${format}`, { credentials: "same-origin" });

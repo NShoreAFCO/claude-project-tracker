@@ -3,8 +3,9 @@ import { t, fmtDate, fmtDateTime } from "./i18n.js";
 import { lateness, lateChip } from "./lateness.js";
 import { compareCode } from "./order.js";
 import { wpHash, msHash, projectLink } from "./links.js";
+import { markCompleteDialog } from "./forms.js";
 
-export const SECTIONS = ["decisions", "overdue", "due14", "blocked", "recent"];
+export const SECTIONS = ["decisions", "ready", "overdue", "due14", "blocked", "recent"];
 
 const DAY_MS = 86400000;
 
@@ -25,10 +26,11 @@ const addDays = (ymd, days) => {
  * blocked: status "waiting" or "blocked". Rows with status "done" or "dropped" are left out. Others are left out too.
  * @param {Array<object>} wps rows of GET /api/workpackages/mine
  * @param {string} today "YYYY-MM-DD" (UTC)
+ * @param {Set<string>} [taken] ids already listed in an earlier section ("ready to close"): left out here
  * @returns {{ overdue: object[], due14: object[], blocked: object[] }}
  * overdue and due14 sorted by end_date, then project_title, then code (compareCode); blocked by project_title, code
  */
-export function splitWork(wps, today) {
+export function splitWork(wps, today, taken = new Set()) {
   const result = {
     overdue: [],
     due14: [],
@@ -37,7 +39,7 @@ export function splitWork(wps, today) {
   const lastDueDate = addDays(today, 14);
 
   for (const wp of wps ?? []) {
-    if (wp.status === "done" || wp.status === "dropped") continue;
+    if (wp.status === "done" || wp.status === "dropped" || taken.has(wp.id)) continue;
 
     const endDate = typeof wp.end_date === "string" ? wp.end_date.slice(0, 10) : null;
     if (endDate && endDate < today) {
@@ -105,6 +107,28 @@ const workPackageRow = (wp) =>
     ),
   );
 
+// ready to close: the link, and beside it (not inside it) the same "Mark complete" dialog the project view uses
+const readyRow = (wp) =>
+  h(
+    "li.mw-row.mw-ready",
+    { dataset: { project: wp.project_id } },
+    rowLink(
+      wpHash(wp.project_id, wp.id),
+      h("span.mw-code", wp.code),
+      h("span.mw-title", wp.title),
+      h("span.mw-project", wp.project_title),
+      h("span.mw-date", fmtDate(wp.end_date)),
+      lateChip(lateness(wp.end_date, wp.status)),
+      wp.verification === "sign_off" ? h("span.badge.mw-signoff", t("mw.signOff")) : null,
+    ),
+    h(
+      "button.btn.small.secondary.row-mark-done",
+      { type: "button", on: { click: () => markCompleteDialog(wp.project_id, wp) } },
+      t("markComplete"),
+    ),
+  );
+// /ready to close
+
 const recentRow = (event) =>
   row(
     event.project_id,
@@ -129,12 +153,13 @@ const renderSection = (key, rows) =>
   );
 
 /**
- * @param {{ gates: object[], wps: object[], recent: object[] }} data
+ * @param {{ gates: object[], ready?: object[], wps: object[], recent: object[] }} data
  * @param {{ today: string }} opts
  * @returns {HTMLElement} div.my-work with one section.mw-section per SECTIONS entry, in that order
  */
 export function myWorkSections(data, { today }) {
-  const work = splitWork(data?.wps ?? [], today);
+  const ready = data?.ready ?? [];
+  const work = splitWork(data?.wps ?? [], today, new Set(ready.map((wp) => wp.id)));
 
   const decisions = [...(data?.gates ?? [])].sort(
     (a, b) =>
@@ -150,6 +175,7 @@ export function myWorkSections(data, { today }) {
 
   const rows = {
     decisions: decisions.map(decisionRow),
+    ready: ready.map(readyRow),
     overdue: work.overdue.map(workPackageRow),
     due14: work.due14.map(workPackageRow),
     blocked: work.blocked.map(workPackageRow),

@@ -7,7 +7,7 @@ import { upsertWorkpackage } from "../src/data/workpackages";
 import { upsertMilestone } from "../src/data/milestones";
 import { deleteEntity } from "../src/data/entities";
 import { ensureUserPerson } from "../src/data/persons";
-import { recentForMe } from "../src/data/mywork";
+import { readyToClose, recentForMe } from "../src/data/mywork";
 import { logProgress } from "../src/data/logs";
 import { ACTOR as HOOK_ACTOR } from "../src/api/hooks";
 
@@ -16,7 +16,7 @@ const SYS = testCaller();
 let n = 0;
 const uniq = (s: string) => `${s} ${Date.now()}-${++n}`;
 
-const EMAILS = "user@example.com,other@example.com,viewer@example.com";
+const EMAILS = "user@example.com,other@example.com,viewer@example.com,ready-editor@example.com,ready-decider@example.com";
 async function api(path: string, init: { email?: string; svc?: boolean } = {}) {
   const res = await call(path, {
     jwt: init.svc ? await serviceJwt() : await userJwt(init.email ?? "user@example.com"),
@@ -162,5 +162,106 @@ describe("GET /api/me/recent", () => {
 
     expect((await api("/api/me/recent", { svc: true })).status).toBe(403);
     await expect(recentForMe(db, SYS, {})).rejects.toThrow(/dashboard login/);
+  });
+});
+
+describe("ready to close", () => {
+  const as = (role: "viewer" | "editor" | "decider", personId = me) =>
+    testCaller({ actor: "dashboard:me", personId, role, channel: "dashboard" });
+  const ids = async (pid: string, by = as("editor"), opts: Record<string, unknown> = {}) =>
+    (await readyToClose(db, by, { project_id: pid, ...opts })).map((w) => w.id.slice(pid.length + 1));
+  const add = (pid: string, id: string, f: Record<string, unknown> = {}) =>
+    mk(pid, `${pid}-${id}`, { owner: me, status: "doing", progress: 100, ...f }, SYS);
+  const project = (fields: Record<string, unknown> = {}) => createProject(db, { title: uniq("Ready project"), owner: "O", ...fields }, SYS);
+
+  it("lists open work at 100 %, and parents whose children are all done", async () => {
+    const p = await project();
+    await add(p.id, "full", { code: "2" });
+    await add(p.id, "half", { progress: 50 });
+    await add(p.id, "done", { status: "done" });
+    await add(p.id, "dropped", { status: "dropped", drop_reason: "not needed" });
+    await add(p.id, "theirs", { owner: other });
+    await add(p.id, "parent", { progress: 0, status: "todo", code: "10" });
+    await add(p.id, "kid1", { parent_id: `${p.id}-parent`, status: "done", owner: other });
+    await add(p.id, "kid2", { parent_id: `${p.id}-parent`, status: "done", owner: other });
+    await add(p.id, "mixed", { progress: 100 });
+    await add(p.id, "kid3", { parent_id: `${p.id}-mixed`, progress: 40, owner: other });
+
+    expect(await ids(p.id)).toEqual(["full", "parent"]);
+    const rows = await readyToClose(db, as("editor"), { project_id: p.id });
+    expect(rows[1]).toMatchObject({ project_title: p.title, code: "10", status: "todo", progress: 0, effective_progress: 100, verification: "none" });
+  });
+
+  it("leaves out trashed and closed projects and trashed work packages", async () => {
+    const trashed = await project();
+    await add(trashed.id, "w");
+    await deleteEntity(db, "project", trashed.id, SYS);
+    const closed = await project();
+    await add(closed.id, "w");
+    await db.prepare("UPDATE project SET status = 'abandoned' WHERE id = ?").bind(closed.id).run();
+    const p = await project();
+    await add(p.id, "gone");
+    await deleteEntity(db, "workpackage", `${p.id}-gone`, SYS);
+
+    expect(await ids(trashed.id)).toEqual([]);
+    expect(await ids(closed.id)).toEqual([]);
+    expect(await ids(p.id)).toEqual([]);
+  });
+
+  it("leaves out work locked by a closed gate or by a milestone not reached yet", async () => {
+    const p = await project();
+    await add(p.id, "root", { status: "todo", progress: 0 });
+    await add(p.id, "behind", { parent_id: `${p.id}-root` });
+    await add(p.id, "later", {});
+    await add(p.id, "free", {});
+    await upsertMilestone(db, p.id, { title: "Closed gate", gate: true, unlocks: [`${p.id}-root`] }, SYS);
+    await upsertMilestone(db, p.id, { title: "Not reached", unlocks: [`${p.id}-later`] }, SYS);
+
+    expect(await ids(p.id)).toEqual(["free"]);
+  });
+
+  it("offers sign_off work to deciders only, also to the decision maker who does not own it; viewers get nothing", async () => {
+    const p = await project({ decision_maker: "user@example.com" });
+    await add(p.id, "plain", { code: "1" });
+    await add(p.id, "signed", { code: "2", verification: "sign_off" });
+    await add(p.id, "theirsign", { code: "3", verification: "sign_off", owner: other });
+    await add(p.id, "theirplain", { code: "4", owner: other });
+
+    expect(await ids(p.id, as("editor"))).toEqual(["plain"]);
+    expect(await ids(p.id, as("decider"))).toEqual(["plain", "signed", "theirsign"]);
+    expect(await ids(p.id, as("viewer"))).toEqual([]);
+    expect(await ids(p.id, as("decider", other))).toEqual(["theirsign", "theirplain"]);
+    expect(await readyToClose(db, testCaller())).toEqual([]);
+  });
+
+  it("honours assigned_only and runs one query", async () => {
+    const p = await project({ owner: "user@example.com" });
+    await add(p.id, "mine", { code: "1" });
+    await add(p.id, "unassigned", { code: "2", owner: undefined });
+    expect(await ids(p.id)).toEqual(["mine", "unassigned"]);
+    expect(await ids(p.id, as("editor"), { assigned_only: true })).toEqual(["mine"]);
+
+    const prepared: string[] = [];
+    const counting = { prepare: (sql: string) => (prepared.push(sql), db.prepare(sql)) } as unknown as D1Database;
+    await readyToClose(counting, as("decider"));
+    expect(prepared).toHaveLength(1);
+  });
+
+  it("serves GET /api/workpackages/ready by the caller's role", async () => {
+    const editor = (await ensureUserPerson(db, "ready-editor@example.com")).id;
+    const decider = (await ensureUserPerson(db, "ready-decider@example.com")).id;
+    await db.prepare("UPDATE person SET access_role = 'editor' WHERE id = ?").bind(editor).run();
+    await db.prepare("UPDATE person SET access_role = 'decider' WHERE id = ?").bind(decider).run();
+    const p = await project({ decision_maker: "ready-decider@example.com" });
+    await add(p.id, "plain", { owner: editor });
+    await add(p.id, "signed", { owner: editor, verification: "sign_off" });
+    await add(p.id, "seen", { owner: viewer });
+    const get = async (email: string) =>
+      (await api(`/api/workpackages/ready?assigned_only=1&project_id=${p.id}`, { email })).body.map((w: any) => w.id);
+
+    expect(await get("ready-editor@example.com")).toEqual([`${p.id}-plain`]);
+    expect(await get("ready-decider@example.com")).toEqual([`${p.id}-signed`]);
+    expect(await get("viewer@example.com")).toEqual([]);
+    expect((await api("/api/workpackages/ready", { svc: true })).status).toBe(403);
   });
 });

@@ -3195,6 +3195,21 @@ fieldset.rule-kind label.check {
 a.mw-link {
   text-decoration: none;
 }
+/* ready to close: the "Mark complete" button sits beside the row link */
+.mw-row.mw-ready {
+  display: flex;
+  align-items: center;
+}
+.mw-ready .mw-link {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+.mw-ready .row-mark-done {
+  flex: none;
+  margin-right: 0.75rem;
+}
+/* /ready to close */
 .mw-code,
 .mw-project,
 .mw-date,

@@ -751,7 +751,13 @@ export default {
       due14: "Nothing due in the next 14 days.",
       blocked: "Nothing waiting or blocked.",
       recent: "No changes in the last 7 days.",
+      // ready to close
+      ready: "Nothing waits for you to close.",
     },
+    // ready to close
+    ready: "Ready to close",
+    signOff: "Sign-off",
+    // /ready to close
     reached: "Reached",
     scopeLabel: "Scope",
     scope: { assigned: "Assigned to me", all: "Mine and unassigned in my projects" },
