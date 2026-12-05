@@ -1,4 +1,4 @@
-// Health on the dashboard routes: the loader, the REST fields, and no health key in the MCP results.
+// Health on the dashboard routes: the loader, the REST fields, and in MCP only the portfolio summary's grouping.
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { call, installTestKeys, testCaller, userJwt } from "./helpers";
@@ -7,7 +7,7 @@ import { upsertWorkpackage } from "../src/data/workpackages";
 import { upsertMilestone } from "../src/data/milestones";
 import { upsertRisk } from "../src/data/risks";
 import { ensureUserPerson } from "../src/data/persons";
-import { healthByProject } from "../src/data/health";
+import { healthByProject, healthReasonText, healthReasonTexts } from "../src/data/health";
 import { mcpApiHandler } from "../src/mcp/server";
 import type { Env } from "../src/types";
 
@@ -117,6 +117,30 @@ describe("healthByProject", () => {
   });
 });
 
+describe("healthReasonText", () => {
+  it("gives the short English reason texts and cuts long titles to 40 characters", () => {
+    const long = "L".repeat(60);
+    expect(healthReasonText({ kind: "milestone_overdue", code: null, title: "M2 Beta", gate: false, days: 5 })).toBe("M2 Beta overdue 5d");
+    expect(healthReasonText({ kind: "milestone_overdue", code: "G1", title: "Gate", gate: true, days: 2 })).toBe("gate G1 overdue 2d");
+    expect(healthReasonText({ kind: "target_passed", date: "2026-10-01", days: 3 })).toBe("target passed 3d");
+    expect(healthReasonText({ kind: "high_risk", title: long, score: 16 })).toBe(`risk ${"L".repeat(39)}… score 16`);
+    expect(healthReasonText({ kind: "wp_blocked", code: "WP2", title: "Stuck" })).toBe("WP2 blocked");
+    expect(healthReasonText({ kind: "gate_due", code: null, title: "G1", due_date: "2026-10-28", days: 2 })).toBe("gate G1 due in 2d");
+    expect(healthReasonText({ kind: "wp_late", code: null, title: "Slow", days: 16 })).toBe("Slow late 16d");
+    expect(healthReasonText({ kind: "no_activity", days: 21 })).toBe("no activity 21d");
+    expect(healthReasonText({ kind: "no_activity", days: null })).toBe("no activity");
+    expect(healthReasonText({ kind: "on_hold" })).toBeNull();
+    expect(healthReasonText({ kind: "next_milestone", code: null, title: "M3", due_date: null })).toBeNull();
+  });
+
+  it("healthReasonTexts: none for on track and on hold, at most three otherwise", () => {
+    const r = { kind: "target_passed" as const, date: "2026-10-01", days: 1 };
+    expect(healthReasonTexts({ state: "on_track", reasons: [{ kind: "next_milestone", code: null, title: "M", due_date: null }] })).toEqual([]);
+    expect(healthReasonTexts({ state: "on_hold", reasons: [{ kind: "on_hold" }] })).toEqual([]);
+    expect(healthReasonTexts({ state: "late", reasons: [r, r, r, r] })).toHaveLength(3);
+  });
+});
+
 describe("REST health field", () => {
   it("project list cards and project detail carry health", async () => {
     const p = await proj();
@@ -159,7 +183,7 @@ describe("REST health field", () => {
   });
 });
 
-describe("MCP results carry no health", () => {
+describe("MCP results: health only in the portfolio summary", () => {
   let id = 0;
   async function tool(name: string, args: Record<string, unknown>): Promise<unknown> {
     const ctx = createExecutionContext() as ExecutionContext & { props?: unknown };
@@ -191,7 +215,7 @@ describe("MCP results carry no health", () => {
     return JSON.parse(json.result.content[0].text);
   }
 
-  it("list_projects, get_project and get_portfolio_summary have no health key", async () => {
+  it("list_projects and get_project have no health key; get_portfolio_summary groups it", async () => {
     const p = await proj();
     await upsertMilestone(db, p, { title: "Old", due_date: "2000-01-01" }, A);
     const listed = (await tool("list_projects", {})) as Array<Record<string, unknown>>;
@@ -200,7 +224,7 @@ describe("MCP results carry no health", () => {
     expect("health" in card).toBe(false);
     const detail = (await tool("get_project", { id: p, view: "full" })) as Record<string, unknown>;
     expect(JSON.stringify(detail)).not.toContain('"health"');
-    const summary = (await tool("get_portfolio_summary", {})) as Record<string, unknown>;
-    expect(JSON.stringify(summary)).not.toContain('"health"');
+    const summary = (await tool("get_portfolio_summary", {})) as { health: { late?: Array<{ id: string }> } };
+    expect(summary.health.late?.map((e) => e.id)).toContain(p);
   });
 });

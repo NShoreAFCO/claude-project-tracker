@@ -3,6 +3,8 @@ import { getProjectDetail } from "./projects";
 import { shapeProjectDetail } from "./project-views";
 import { readContext, tailSections, cutToBytes } from "./context-read";
 import { NotFoundError } from "./util";
+import { healthByProject, healthReasonTexts } from "./health";
+import type { Health } from "../report/health";
 
 export const BRIEFING_CAP = 4000;
 const MAX_ROWS = 15;
@@ -33,6 +35,15 @@ const rowLine = (r: Row): string => {
   return `- ${parts.join(" | ")}`;
 };
 
+const HEALTH_LINE_MAX = 160;
+
+/** "health late: M2 overdue 5d; target passed 3d" (the portfolio summary's reasons), at most 160 characters. */
+export const healthLine = (h: Health): string => {
+  const reasons = healthReasonTexts(h);
+  const line = `health ${h.state.replace("_", " ")}${reasons.length ? `: ${reasons.join("; ")}` : ""}`;
+  return line.length > HEALTH_LINE_MAX ? `${line.slice(0, HEALTH_LINE_MAX - 1)}…` : line;
+};
+
 /** One-call session start: header, active rows, next milestone and gate, last handover section, context index. Markdown, at most BRIEFING_CAP characters. */
 export async function getBriefing(db: D1Database, projectId: string, wpId: string | undefined, by: Caller): Promise<string> {
   const detail = await getProjectDetail(db, projectId, by);
@@ -57,9 +68,11 @@ export async function getBriefing(db: D1Database, projectId: string, wpId: strin
   const o = p.owner as any;
   const owner = o && "initials" in o ? o.initials : (o?.text ?? "none");
   const c = summary.counts;
+  const health = (await healthByProject(db, new Date().toISOString().slice(0, 10), [p.id])).get(p.id) ?? null;
   const head = [
     `# ${p.title} (${p.id})`,
     `${p.status} | progress ${detail.progress}% | owner ${owner} | target ${p.target_date ?? "none"}${scope ? ` | scope ${scope}` : ""}`,
+    ...(health ? [healthLine(health)] : []),
     `WPs: ${["todo", "doing", "blocked", "waiting", "done", "dropped"].map((s) => `${c[s]} ${s}`).join(", ")}${c.overdue ? `, ${c.overdue} overdue` : ""}`,
   ].join("\n");
 
