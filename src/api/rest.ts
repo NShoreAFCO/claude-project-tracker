@@ -26,7 +26,7 @@ import { redactEvents } from "../data/internal";
 import { moveWorkpackages } from "../data/rules";
 import { ConflictError, ForbiddenError, ValidationError } from "../data/util";
 import { getDashboardPrefs, openGates, putDashboardPrefs } from "../data/mydash";
-import { recentForMe } from "../data/mywork";
+import { readyToClose, recentForMe } from "../data/mywork";
 import { handleUpload } from "./upload";
 import { userCaller } from "../auth/caller";
 import { REST_ACTIONS, requireAction, restAction, type Action } from "../auth/permissions";
@@ -213,8 +213,17 @@ route("GET", "/api/me/recent", async ({ db, url, by }) => {
   );
 });
 
+// ---- ready to close: finished work packages the caller may close now (viewers and personless callers: none)
+route("GET", "/api/workpackages/ready", async ({ db, url, by }) =>
+  readyToClose(db, by, {
+    assigned_only: ["1", "true"].includes(url.searchParams.get("assigned_only") ?? ""),
+    project_id: url.searchParams.get("project_id") || undefined,
+  }),
+);
+// ---- /ready to close
+
 // ---- work packages
-route("GET", "/api/workpackages", async ({ db, url }) => listWorkpackagesOut(db, reqStr(url.searchParams.get("project_id"), "project_id")));
+route("GET", "/api/workpackages",async ({ db, url }) => listWorkpackagesOut(db, reqStr(url.searchParams.get("project_id"), "project_id")));
 route("POST", "/api/workpackages", async ({ db, req, by }) => {
   const { project_id, expected_version, ...input } = await readJson(req);
   return upsertWorkpackage(db, reqStr(project_id, "project_id"), input, by, optNum(expected_version));
