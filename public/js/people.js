@@ -3,7 +3,7 @@
 import { t, AVAILABLE, setLocale, rememberLocale } from "./i18n.js";
 import { api } from "./api.js";
 import { can, getMe, loadMe, ROLES, POLICY } from "./access.js";
-import { h, clear, formDialog, saveWithConflict, toast, menuButton, personBadge } from "./dom.js";
+import { h, clear, formDialog, saveWithConflict, toast, toastError, menuButton, personBadge } from "./dom.js";
 import { changed, deleteEntity } from "./forms.js";
 
 /** Create (existing = null) or edit a person. canAdmin: may set access role and a user's email. */
@@ -106,9 +106,59 @@ function initialsOf(p) {
   return ([...words[0]][0] + (words.length > 1 ? [...words[words.length - 1]][0] : "")).toUpperCase();
 }
 
+// ---- project filter: `#/people?project=<id>`
+
+/** The filter last shown; used when the view is redrawn under an open dialog, whose hash is not the view's. */
+let lastProject = "";
+let renderSeq = 0;
+const onPeopleHash = (hash) => /^#\/people(\?|$)/.test(hash);
+
+export const peopleHash = (projectId) => (projectId ? `#/people?project=${encodeURIComponent(projectId)}` : "#/people");
+
+/** The project id the People view is filtered by ("" = all people). */
+export const peopleProject = (hash) => (onPeopleHash(hash) ? new URLSearchParams(hash.split("?")[1] || "").get("project") || "" : lastProject);
+
+/** The filter changes the URL without a history entry (as the grid filters do), then the list is drawn again. */
+async function pickProject(main, projectId) {
+  globalThis.history.replaceState(null, "", peopleHash(projectId));
+  await renderPeople(main);
+  main.querySelector("select.people-project")?.focus();
+}
+
+/** The persons to list; a filter on a project that is gone falls back to everybody, with the server's message. */
+async function loadPeople(projectId) {
+  if (projectId) {
+    try {
+      return { projectId, persons: await api.persons({ project_id: projectId }) };
+    } catch (e) {
+      if (e?.status !== 404) throw e;
+      toastError(e);
+      if (onPeopleHash(globalThis.location?.hash ?? "")) globalThis.history.replaceState(null, "", peopleHash(""));
+    }
+  }
+  return { projectId: "", persons: await api.persons() };
+}
+
 export async function renderPeople(main) {
+  const seq = ++renderSeq;
   clear(main, h("h2", t("peopleTitle")), h("p", t("loading")));
-  const persons = await api.persons();
+  const [{ projectId, persons }, projects] = await Promise.all([
+    loadPeople(peopleProject(globalThis.location?.hash ?? "")),
+    api.projects().catch(() => []),
+  ]);
+  if (seq !== renderSeq) return; // a newer render (the filter changed again) draws the view
+  lastProject = projectId;
+  const projectSelect = h(
+    "select.people-project",
+    {
+      "aria-label": t("peopleProjectFilter"),
+      style: { width: "auto", "max-width": "100%" },
+      on: { change: (e) => pickProject(main, e.target.value).catch(toastError) },
+    },
+    h("option", { value: "" }, t("peopleAll")),
+    [...projects].sort((a, b) => a.title.localeCompare(b.title)).map((p) => h("option", { value: p.id }, p.title)),
+  );
+  projectSelect.value = projectId;
   const me = getMe();
   const canAdmin = can("manage_roles");
   const canWrite = can("write");
@@ -128,6 +178,8 @@ export async function renderPeople(main) {
         p.display_name ? h("div.meta", p.display_name) : null,
         // phones show a stacked card: function and company on a second line
         [p.function, p.company].some(Boolean) ? h("div.meta.p-sub", [p.function, p.company].filter(Boolean).join(" · ")) : null,
+        // only a filtered list carries the roles
+        p.project_roles?.length ? h("div.meta", p.project_roles.map((r) => [h("span.chip", t(`projectRole.${r}`)), " "])) : null,
       ),
       h("td.p-company", p.company || t("none")),
       h("td.p-function", p.function || t("none")),
@@ -161,6 +213,8 @@ export async function renderPeople(main) {
     h(
       "div.toolbar",
       h("h2", t("peopleTitle")),
+      projectSelect,
+      projectId ? h("span.meta", { role: "status" }, t(persons.length === 1 ? "peopleCountOne" : "peopleCount", { n: persons.length })) : null,
       h("span.spacer"),
       me ? h("button.btn.secondary", { type: "button", on: { click: () => profileForm(me) } }, t("myProfile")) : null,
       canWrite ? h("button.btn", { type: "button", on: { click: () => personForm(null, canAdmin) } }, `+ ${t("newPerson")}`) : null,
@@ -181,6 +235,6 @@ export async function renderPeople(main) {
             h("tbody", rows),
           ),
         )
-      : h("p.empty", t("noPeople")),
+      : h("p.empty", t(projectId ? "noPeopleInProject" : "noPeople")),
   );
 }

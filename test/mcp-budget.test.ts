@@ -31,7 +31,9 @@ export const BUDGETS: Record<string, number> = {
   res_list_persons: 300,
   res_guide_index: 500,
   res_guide_structure: 2600,
-  def_list_persons: 400,
+  def_list_persons: 600,
+  // people of one project
+  res_list_persons_project: 300,
 };
 
 let id = 0;
@@ -90,6 +92,7 @@ describe("MCP size budgets", () => {
     measured.def_list_persons = JSON.stringify(tools.find((t) => t.name === "list_persons")).length;
     measured.res_portfolio_summary = len(await call("get_portfolio_summary", {}));
     measured.res_list_persons = len(await call("list_persons", {}));
+    measured.res_list_persons_project = len(await call("list_persons", { project_id: p.id }));
     measured.res_guide_index = len(await call("get_guide", {}));
     measured.res_guide_structure = len(await call("get_guide", { topic: "structure" }));
     // Writes last: they change the project.

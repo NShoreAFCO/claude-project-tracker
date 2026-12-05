@@ -32,6 +32,27 @@ const data = async (name: string, args: Record<string, unknown>): Promise<any> =
   return JSON.parse(r.content[0].text);
 };
 
+describe("MCP list_persons by project", () => {
+  it("returns only the persons the project references, with their roles", async () => {
+    const inside = await data("upsert_person", { name: "Lists Inside" });
+    const outside = await data("upsert_person", { name: "Lists Outside" });
+    const p = await data("create_project", { title: "Lists People", sponsor: inside.id });
+    const rows = await data("list_persons", { project_id: p.id });
+    expect(rows.find((r: { id: string }) => r.id === inside.id).project_roles).toEqual(["sponsor"]);
+    expect(rows.map((r: { id: string }) => r.id)).not.toContain(outside.id);
+    expect(rows[0].phone).toBeUndefined();
+    const all = await data("list_persons", {});
+    expect(all.map((r: { id: string }) => r.id)).toContain(outside.id);
+    expect(all[0].project_roles).toBeUndefined();
+  });
+
+  it("an unknown project is a tool error", async () => {
+    const r = await call("list_persons", { project_id: "no-such" });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain("project no-such not found");
+  });
+});
+
 describe("MCP list limits", () => {
   it("search: default 10, more, limit, kind", async () => {
     const p = await data("create_project", { title: "Lists Search" });
