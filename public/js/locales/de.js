@@ -820,6 +820,12 @@ export default {
   taskPanelHasDescription: "(mit Beschreibung)",
   taskPanelDocs: "Angehängte Dokumente",
   // /task panel
+  // close reason
+  closeWaitsGate: "Kann abgeschlossen werden, sobald Gate {gate} offen ist.",
+  closeWaitsSignOffBy: "Bereit zum Abschluss: braucht die Freigabe von {name}.",
+  closeWaitsSignOff: "Bereit zum Abschluss: braucht die Freigabe einer Person mit Entscheidungsrecht.",
+  closeWaitsEditor: "Bereit zum Abschluss: wartet auf jemanden mit Bearbeitungsrecht.",
+  // /close reason
   // health
   healthState: { on_hold: "Pausiert", late: "Verspätet", at_risk: "Gefährdet", stalled: "Stockt", on_track: "Im Plan" },
   healthReason: {
