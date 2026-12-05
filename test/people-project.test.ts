@@ -18,7 +18,7 @@ let emptyId = "";
 
 beforeAll(async () => {
   await installTestKeys();
-  for (const n of names) p[n] = await upsertPerson(db, { name: `Ref ${n}`, email: `ref-${n}@example.test`, phone: "123" }, by);
+  for (const n of names) p[n] = await upsertPerson(db, { name: `Ref ${n}`, email: `ref-${n}@example.com`, phone: "123" }, by);
   const project = await createProject(
     db,
     { title: "People refs", owner: p.owner.id, sponsor: p.sponsor.id, decision_maker: p.decider.id },
@@ -90,7 +90,7 @@ describe("GET /api/persons?project_id=", () => {
   });
 
   it("gives a viewer the same person fields as the plain list", async () => {
-    const viewer = "ref-viewer@example.test";
+    const viewer = "ref-viewer@example.com";
     await upsertPerson(db, { name: "Ref viewer", email: viewer, access_role: "viewer" }, by);
     const plain = (await (await get("/api/persons", viewer)).json()) as PersonRow[];
     const filtered = (await (await get(`/api/persons?project_id=${projectId}`, viewer)).json()) as Array<
