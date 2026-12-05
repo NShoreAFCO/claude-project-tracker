@@ -136,6 +136,8 @@ describe("task panel in the project dialog", () => {
   const name = (id: string) => row(id).querySelector("button.tw-name")!;
   const panel = (id: string) => doc.getElementById(`wp-panel-${id}`)!;
   const isOpen = (id: string) => !panel(id).hidden;
+  /** Lets the dialog's result reach the caller. */
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   it("the name is a button that toggles its panel; the folded description line is gone", async () => {
     await open();
@@ -242,15 +244,44 @@ describe("task panel in the project dialog", () => {
   });
 
   it("Edit closes the panel first and the reload's render puts the focus back on the name", async () => {
+    forms.wpForm.mockResolvedValueOnce({ id: "b" }); // saved
     await open();
     dispatch(doc, name("b"), "click");
     const edit = panel("b").querySelector(".wp-panel-actions")!.querySelector("button")!;
     dispatch(doc, edit, "click");
+    await settled();
     expect(isOpen("b")).toBe(false);
     expect(forms.wpForm).toHaveBeenCalledWith("alpha", expect.objectContaining({ id: "b" }), expect.anything(), null, expect.anything());
     // the save's reload renders again: the new name button gets the focus
     dispatch(doc, doc.querySelectorAll("button.fold-toggle")[0], "click"); // stands in for that render
     expect(doc.activeElement).toBe(name("b"));
+  });
+
+  it.each([
+    ["Edit", forms.wpForm],
+    ["Mark complete", forms.markCompleteDialog],
+  ])("a cancelled %s leaves no focus waiting for a later render", async (label, dialog) => {
+    dialog.mockResolvedValueOnce(null); // cancelled
+    await open();
+    dispatch(doc, name("a"), "click");
+    const action = panel("a").querySelector(".wp-panel-actions")!.querySelectorAll("button").find((b) => b.textContent === label)!;
+    dispatch(doc, action, "click");
+    expect(dialog).toHaveBeenCalledTimes(1);
+    await settled();
+    dispatch(doc, doc.querySelectorAll("button.fold-toggle")[0], "click"); // an unrelated render
+    expect(doc.activeElement).not.toBe(name("a"));
+  });
+
+  it("a completed Mark complete puts the focus back on the name after the reload", async () => {
+    forms.markCompleteDialog.mockResolvedValueOnce({ ok: true });
+    await open();
+    dispatch(doc, name("a"), "click");
+    const action = panel("a").querySelector(".wp-panel-actions")!.querySelector("button")!;
+    expect(action.textContent).toBe("Mark complete");
+    dispatch(doc, action, "click");
+    await settled();
+    dispatch(doc, doc.querySelectorAll("button.fold-toggle")[0], "click"); // stands in for that render
+    expect(doc.activeElement).toBe(name("a"));
   });
 
   it("a render closes an open panel", async () => {

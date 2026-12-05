@@ -183,8 +183,12 @@ describe("opening a project at a row", () => {
     await open("#/p/alpha?wp=nope");
     expect(note()!.textContent).toContain("This work package is not in this project any more");
     expect(doc.querySelectorAll(".dep-target")).toHaveLength(0);
-    dispatch(doc, note()!.querySelector("button")!, "click");
+    const dismiss = note()!.querySelector("button")!;
+    dismiss.focus();
+    dispatch(doc, dismiss, "click");
     expect(note()).toBeNull();
+    // the focused button is gone with the note: the focus moves on to the filter field
+    expect(doc.activeElement).toBe(doc.querySelectorAll("input.wp-filter-input")[0]);
   });
 
   it("the note is gone on the next render; a missing milestone has its own text", async () => {
