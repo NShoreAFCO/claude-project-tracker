@@ -82,9 +82,16 @@ export class FEl extends FNode {
   append(...nodes: (FNode | string)[]) {
     for (const n of nodes) {
       const node = typeof n === "string" ? new FText(n) : n;
+      const select = node.parentNode?.closest("select");
       node.parentNode?.childNodes.splice(node.parentNode.childNodes.indexOf(node), 1);
       node.parentNode = this;
       this.childNodes.push(node);
+      // as in a browser: a select whose chosen option is moved out of it falls back to its first remaining option
+      if (select && node instanceof FEl && !select.contains(node)) {
+        const moved = [node, ...node.querySelectorAll("option")];
+        if (moved.some((el) => el.tagName === "OPTION" && el.getAttribute("value") === select.value))
+          select.value = select.querySelector("option")?.getAttribute("value") ?? "";
+      }
     }
   }
   replaceChildren(...nodes: FNode[]) {

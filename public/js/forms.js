@@ -147,11 +147,12 @@ function groupPicker(box, persons, isChecklist) {
   const entries = children.filter((el) => known.has(idOf(el)));
   const start = children.indexOf(entries[0]);
   const others = children.filter((el) => !known.has(idOf(el)));
+  // read before building the groups: an option moved into one leaves the select, which then drops its value
+  const selected = box.value;
   const groups = [
     [t("pickerInProject"), entries.filter((el) => inProject.has(idOf(el)))],
     [t("pickerEveryoneElse"), entries.filter((el) => !inProject.has(idOf(el)))],
   ].flatMap(([label, members]) => (isChecklist ? [h("div.meta", label), ...members] : [h("optgroup", { label }, members)]));
-  const selected = box.value;
   // appending a child that is already there moves it, so this rewrites the order
   box.append(...others.slice(0, start), ...groups, ...others.slice(start));
   if (!isChecklist) box.value = selected;
