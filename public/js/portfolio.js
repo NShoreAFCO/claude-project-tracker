@@ -4,6 +4,7 @@ import { h, clear, statusChip, progressBar, personBadge, toastError } from "./do
 import { openProject } from "./project.js";
 import { sortWpRows } from "./order.js";
 import { lateness, lateChip } from "./lateness.js";
+import { wpHash } from "./links.js";
 
 export const KPI_KEYS = [
   "overdue_milestones",
@@ -133,7 +134,7 @@ function wpTable(rows, showStart, grouped = null) {
           row.project_title,
         ),
       ),
-      h("td", {}, row.title),
+      h("td", {}, h("a.linkbtn", { href: wpHash(row.project_id, row.id) }, row.title)),
       h("td", {}, statusChip(row.status)),
     ];
 

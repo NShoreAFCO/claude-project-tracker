@@ -3042,6 +3042,10 @@ fieldset.rule-kind label.check {
 .mw-link:hover {
   background: var(--color-tint);
 }
+/* My work rows are anchors: no link underline */
+a.mw-link {
+  text-decoration: none;
+}
 .mw-code,
 .mw-project,
 .mw-date,
