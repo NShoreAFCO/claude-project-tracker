@@ -798,6 +798,11 @@ export default {
   wpFilterClear: "Clear filter",
   wpFilterInDescription: "match in description",
   // /project filters
+  // task panel
+  taskPanelNoDescription: "No description yet.",
+  taskPanelHasDescription: "(has description)",
+  taskPanelDocs: "Attached documents",
+  // /task panel
   // health
   healthState: { on_hold: "On hold", late: "Late", at_risk: "At risk", stalled: "Stalled", on_track: "On track" },
   healthReason: {

@@ -2656,6 +2656,155 @@ dialog.fixed .modal-foot {
 }
 /* /project filters */
 
+/* task panel */
+/* the name is a button that reads as the row title; ≡ marks a description */
+.tw-name.linkish {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tier-1 .tw-name.linkish {
+  font-size: 15px;
+  font-weight: 650;
+}
+.tw-name.linkish:hover,
+.tw-name.linkish[aria-expanded="true"] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tw-desc-mark {
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+/* floating panel in the top layer; edges, width and max height set inline on open */
+.wp-panel {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-text);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.18);
+  font-size: 14px;
+  font-weight: 400;
+  text-align: left;
+}
+.wp-panel[hidden] {
+  display: none;
+}
+.wp-panel[popover]:not(:popover-open) {
+  display: none;
+}
+.wp-panel:focus {
+  outline: none;
+}
+.wp-panel:focus-visible {
+  outline: 2px solid var(--color-link);
+  outline-offset: 2px;
+}
+.wp-panel-grab {
+  display: none;
+}
+.wp-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-border);
+}
+.wp-panel-head h3 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--color-text-strong, var(--color-text));
+  overflow-wrap: anywhere;
+}
+.wp-panel-code {
+  color: var(--color-text-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.wp-panel-close {
+  margin-left: auto;
+  border: 0;
+  background: none;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.wp-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+}
+.wp-panel-body h4 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+.wp-panel-body p {
+  margin: 0 0 6px;
+}
+.wp-panel-docs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.wp-panel-docs li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+.wp-panel-docs li .btn {
+  margin-left: auto;
+}
+.wp-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--color-border);
+}
+/* below 600 px: a bottom sheet over a light scrim */
+.wp-panel.sheet {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: auto;
+  width: 100%;
+  max-width: 100%;
+  max-height: 75vh;
+  border: 0;
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 -8px 30px rgb(0 0 0 / 0.25);
+}
+.wp-panel.sheet .wp-panel-grab {
+  display: block;
+  width: 40px;
+  height: 4px;
+  margin: 8px auto 0;
+  border-radius: 2px;
+  background: var(--color-border);
+}
+.wp-panel.sheet::backdrop {
+  background: rgb(0 0 0 / 0.25);
+}
+/* /task panel */
+
 /* health */
 .chip.health {
   font-size: 12px;

@@ -27,10 +27,10 @@ export function treeHead() {
 }
 
 /**
- * One tree row. parts: { code, title, badges, status, dates, owner, progress, below }
+ * One tree row. parts: { code, title or name (prebuilt name nodes), badges, status, dates, owner, progress, below }
  * fold: { leaf, open, label, onToggle }. A top-level row carries the block border on its li, see `wpItem`.
  */
-export function wpRow({ depth, fold, id = null, code, title, badges = [], status, dates, owner, progress, below = [] }) {
+export function wpRow({ depth, fold, id = null, code, title, name = null, badges = [], status, dates, owner, progress, below = [] }) {
   const tier = tierOf(depth);
   return h(
     `div.wp.tw-row.tier-${tier}`,
@@ -48,7 +48,8 @@ export function wpRow({ depth, fold, id = null, code, title, badges = [], status
         )
       : h("span.tw-nofold", { "aria-hidden": "true" }),
     h("span.tw-code.wp-code", code || ""),
-    h("div.tw-ttl", h("strong.tw-name", title), ...badges),
+    // task panel: `name` replaces the plain title (the name button and its panel)
+    h("div.tw-ttl", name ?? h("strong.tw-name", title), ...badges),
     h("span.tw-st", status),
     h("span.tw-dt", dates),
     h("span.tw-own", owner),
