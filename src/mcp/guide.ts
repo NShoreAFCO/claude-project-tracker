@@ -2,7 +2,7 @@
  * Topic texts of the `get_guide` tool: the rule prose that used to sit in the tool descriptions, plus a short form of
  * docs/ai/PROJECT-STRUCTURE.md. Each text stays at or below GUIDE_MAX characters (a test checks it).
  */
-export const GUIDE_MAX = 2500;
+export const GUIDE_MAX = 3000;
 
 const structure = `# Structuring a project
 - WP1 Project management and WP2 Research always exist and are never gated. Add content WPs (WP3 to WP5) only as needed (usually two or three), no placeholders.
@@ -19,7 +19,9 @@ const structure = `# Structuring a project
 - blocked only for a real blocker (blocked_by wp:<id>, ms:<id> or ext:<text>; blocked_since defaults to today); waiting for a deliberate deferral (waiting_reason); dropped needs drop_reason. A todo WP whose progress rises above 0 becomes doing unless you set status in the same call.
 - When you create a WP fill deliverable and acceptance_criteria_md and choose verification (get_guide verification). Set owner when someone other than the project owner is responsible; priority_stakeholders lists persons to keep informed.
 - create_baseline snapshots all start/end and due dates; get_project then reports baseline_start, baseline_end and slip_days (current end minus baseline end) per WP and milestone against the latest baseline.
-- Keep one HANDOFF.md per project folder (done, open points, next step).`;
+- Keep one HANDOFF.md per project folder (done, open points, next step).
+- Give every task you create a short description_md (2–5 lines): what it produces, how it is checked, and the path or link of the local document it works from. People read it in the task's pop-out; get_project summary and outline leave it out.
+- Attach a context document to a task (write_context) only for real material such as a spec, test plan or notes, not to repeat the description.`;
 
 const gates = `# Gates and milestones
 - A gate is a milestone with gate=true. \`requires\` lists the WPs that must be done or dropped; \`unlocks\` lists the WPs it controls (the smallest useful set, each named explicitly, never WP1 or WP2). Ordinary dependencies stay in depends_on.

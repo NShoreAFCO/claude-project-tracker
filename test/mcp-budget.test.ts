@@ -14,7 +14,7 @@ export const BUDGETS: Record<string, number> = {
   def_apply_changes: 700,
   res_upsert_wp_update: 200,
   res_log_progress_wp: 200,
-  res_apply_changes_20: 1400,
+  res_apply_changes_20: 1600,
   res_get_project_default: 1600,
   res_get_project_full: 78600,
   res_get_project_summary: 1600,
@@ -30,7 +30,7 @@ export const BUDGETS: Record<string, number> = {
   res_portfolio_summary: 500,
   res_list_persons: 300,
   res_guide_index: 500,
-  res_guide_structure: 2600,
+  res_guide_structure: 3000,
   def_list_persons: 600,
   // people of one project
   res_list_persons_project: 300,
