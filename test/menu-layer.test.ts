@@ -195,6 +195,14 @@ describe("Mark complete on a finished work package", () => {
     state.sign = false;
     expect(note(w, { milestones: [{ ...gate, code: "G1" }] })).toBe("Ready to close once gate G1 is open.");
   });
+  it("a lock inherited from a parent names the parent's gate", () => {
+    const child = leaf({ id: "c", parent_id: "p", locked: true });
+    const project = {
+      workpackages: [parent({ children: [child] })],
+      milestones: [{ unlocks: ["p"], reached_at: null, title: "Release" }],
+    };
+    expect(note(child, project)).toBe("Ready to close once gate Release is open.");
+  });
   it("the task panel shows the same note in its actions row", () => {
     state.write = false;
     const parts = panelParts(leaf({ title: "A" }), {

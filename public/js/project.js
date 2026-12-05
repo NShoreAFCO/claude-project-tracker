@@ -134,17 +134,24 @@ export function logProgressRowButton(projectId, tree, w) {
 /** Whether the caller may mark this work package done (the work package itself must pass `canMarkDone` as well). */
 export const canMarkDoneNow = (w) => canMarkDone(w) && !w.locked && can(w.verification === "sign_off" ? "verify_sign_off" : "write");
 
-/** The open gate that locks this work package (undefined when none is found). */
-const lockingGate = (w, milestones) => milestones?.find((ms) => ms.unlocks?.includes(w.id) && ms.reached_at === null);
+/** The open gate that locks this work package or, since a lock reaches down the tree, one of its parents. */
+function lockingGate(w, milestones, tree) {
+  const byId = new Map(flatten(tree).map((x) => [x.id, x]));
+  for (let x = w; x; x = byId.get(x.parent_id)) {
+    const gate = milestones?.find((ms) => ms.unlocks?.includes(x.id) && ms.reached_at === null);
+    if (gate) return gate;
+  }
+  return null;
+}
 
 /**
  * Why a work package at 100 % cannot be closed by the caller: `{ key, vars }` for `t`, or null (it is not ready, or
- * the caller may close it). `project` carries `decision_maker` and `milestones`.
+ * the caller may close it). `project` carries `decision_maker`, `milestones` and the `workpackages` tree.
  */
 export function markDoneReason(w, project = {}) {
   if (!canMarkDone(w) || canMarkDoneNow(w)) return null;
   if (w.locked) {
-    const gate = lockingGate(w, project.milestones);
+    const gate = lockingGate(w, project.milestones, project.workpackages);
     return { key: "closeWaitsGate", vars: { gate: gate?.code || gate?.title || "" } };
   }
   if (w.verification === "sign_off") {
@@ -613,7 +620,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       w.start_date || w.end_date
         ? h("span.meta", `${fmtDate(w.start_date)} – ${fmtDate(w.end_date)}`, " ", lateChip(lateness(w.end_date, w.status)))
         : null;
-    const lockingMilestone = w.locked ? lockingGate(w, detail.milestones) : null;
+    const lockingMilestone = w.locked ? lockingGate(w, detail.milestones, detail.workpackages) : null;
     const name = lockingMilestone?.title || "";
     const schedMeta = scheduleMeta(w).filter((n) => !n.classList.contains("critical"));
     if (w.effort_planned_pd != null || w.effort_actual_pd != null)
@@ -690,7 +697,11 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
   }
 
   /** What the "why can't I close this" note needs from the loaded project. */
-  const closeContext = () => ({ decision_maker: detail.project.decision_maker, milestones: detail.milestones });
+  const closeContext = () => ({
+    decision_maker: detail.project.decision_maker,
+    milestones: detail.milestones,
+    workpackages: detail.workpackages,
+  });
 
   // task panel
   /** Parts of a work package's panel, built when it opens. Edit and Mark complete close it first, focus on the name. */
