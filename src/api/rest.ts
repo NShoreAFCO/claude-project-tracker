@@ -251,6 +251,8 @@ route("GET", "/api/persons", async ({ db, url }) =>
   listPersons(db, {
     users_only: url.searchParams.get("users_only") === "true",
     include_deleted: url.searchParams.get("include_deleted") === "true",
+    // only the persons this project references, each with project_roles
+    project_id: url.searchParams.get("project_id") ?? undefined,
   }),
 );
 route("POST", "/api/persons", async ({ db, req, by }) => {

@@ -1076,10 +1076,12 @@ export function registerTools(reg: Reg): void {
         "List persons (users and stakeholders) to find the id or email for owner, sponsor, decision_maker and priority_stakeholders. Phone numbers and contact notes are not included.",
       inputSchema: z.object({
         users_only: z.boolean().optional().describe("Only persons who can log in."),
+        // filter by project
+        project_id: z.string().optional().describe("Only persons this project references (owners, sponsor, decision maker, stakeholders)."),
       }),
       readOnly: true,
     },
-    async (args, tc) => (await listPersons(tc.db, { users_only: args.users_only })).map(personForAgent),
+    async (args, tc) => (await listPersons(tc.db, { users_only: args.users_only, project_id: args.project_id })).map(personForAgent),
   );
 
   reg(
