@@ -488,7 +488,7 @@ export function registerTools(reg: Reg): void {
     {
       title: "Apply changes",
       description:
-        `Up to 100 upsert_workpackage ("wp") and upsert_milestone ("ms") ops on one project, all or nothing; same fields and rules, no project_id. Human or verified WPs go to done only when the user says so. See get_guide batch.`,
+        `Up to 100 upsert_workpackage ("wp") and upsert_milestone ("ms") ops on one project, all or nothing; same fields and rules, no project_id. Human or verified WPs go to done only when the user says so. See get_guide batch. Give each new task a short description_md (get_guide structure).`,
       inputSchema: z.object({
         project_id: z.string(),
         // 1..100 ops and 128 KB are checked in the handler, so the reply names the limit (an SDK refusal would not).

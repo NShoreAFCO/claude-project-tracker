@@ -46,7 +46,17 @@ const failed = async (name: string, args: Record<string, unknown>) => {
 };
 
 describe("get_guide", () => {
-  it("lists the topics and every topic returns markdown of at most 2,500 characters", async () => {
+  it("structure asks for a short description on every new task", async () => {
+    const text = (await call("get_guide", { topic: "structure" })).content[0].text as string;
+    expect(text).toContain(
+      "- Give every task you create a short description_md (2–5 lines): what it produces, how it is checked, and the path or link of the local document it works from. People read it in the task's pop-out; get_project summary and outline leave it out.",
+    );
+    expect(text).toContain(
+      "- Attach a context document to a task (write_context) only for real material such as a spec, test plan or notes, not to repeat the description.",
+    );
+  });
+
+  it("lists the topics and every topic returns markdown of at most 3,000 characters", async () => {
     expect(GUIDE_TOPICS).toEqual(["structure", "gates", "verification", "closing", "risks", "context", "batch", "index"]);
     const index = (await call("get_guide", {})).content[0].text as string;
     for (const topic of GUIDE_TOPICS) {
