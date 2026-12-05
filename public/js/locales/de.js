@@ -780,6 +780,10 @@ export default {
   // dependency links
   neededBy: "Benötigt von",
   // /dependency links
+  // deep link
+  linkWorkpackageMissing: "Dieses Arbeitspaket ist nicht mehr in diesem Projekt (es wurde vielleicht gelöscht oder verschoben).",
+  linkMilestoneMissing: "Dieser Meilenstein ist nicht mehr in diesem Projekt.",
+  // /deep link
   // health
   healthState: { on_hold: "Pausiert", late: "Verspätet", at_risk: "Gefährdet", stalled: "Stockt", on_track: "Im Plan" },
   healthReason: {
