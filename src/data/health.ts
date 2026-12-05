@@ -1,8 +1,8 @@
-// Project health for the dashboard (REST only): loads the facts of all live projects in one batch and
+// Project health for the dashboard and the MCP portfolio summary and briefing: loads the facts of all live projects in one batch and
 // feeds projectHealth. Stale, high risk and gate decision state reuse the rules of the portfolio counters.
 import { INSTANCE } from "../generated/instance";
 import { POLICY } from "../policy";
-import { projectHealth, type Health, type HealthFacts, type HealthOptions } from "../report/health";
+import { projectHealth, type Health, type HealthFacts, type HealthOptions, type HealthReason } from "../report/health";
 import { isStale, staleDaysFor, utcDayNumber } from "./activity";
 import { latestDecisionSql } from "./gates";
 import { LIVE } from "./util";
@@ -31,6 +31,38 @@ export const healthOptions = (): HealthOptions => ({
   wp_late_days: POLICY.health_wp_late_days,
   gate_soon_days: POLICY.health_gate_soon_days,
 });
+
+const TITLE_MAX = 40;
+const cut = (s: string): string => (s.length > TITLE_MAX ? `${s.slice(0, TITLE_MAX - 1)}…` : s);
+const label = (r: { code: string | null; title: string }): string => cut(r.code ?? r.title);
+
+/** Short English text of one health reason for MCP results; null for reasons that carry no text (on hold, next milestone). */
+export function healthReasonText(r: HealthReason): string | null {
+  switch (r.kind) {
+    case "milestone_overdue":
+      return `${r.gate ? "gate " : ""}${label(r)} overdue ${r.days}d`;
+    case "target_passed":
+      return `target passed ${r.days}d`;
+    case "high_risk":
+      return `risk ${cut(r.title)} score ${r.score}`;
+    case "wp_blocked":
+      return `${label(r)} blocked`;
+    case "gate_due":
+      return `gate ${label(r)} due in ${r.days}d`;
+    case "wp_late":
+      return `${label(r)} late ${r.days}d`;
+    case "no_activity":
+      return r.days === null ? "no activity" : `no activity ${r.days}d`;
+    default:
+      return null;
+  }
+}
+
+/** Up to three reason texts of a health result, in its order; none for on track and on hold. */
+export function healthReasonTexts(h: Health): string[] {
+  if (h.state === "on_track" || h.state === "on_hold") return [];
+  return h.reasons.flatMap((r) => healthReasonText(r) ?? []).slice(0, 3);
+}
 
 /** Whole UTC days from the last progress (else creation) to `now`; null when no timestamp parses. */
 function daysSinceActivity(p: ProjectFactsRow, now: Date): number | null {

@@ -290,7 +290,7 @@ export function registerTools(reg: Reg): void {
     {
       title: "Get briefing",
       description:
-        "Start here: status, active work packages, next milestone and gate, the last handover section and a context index (max 4000 characters). Give workpackage_id or wp_code to focus on one WP.",
+        "Start here: status, health, active work packages, next milestone and gate, the last handover section and a context index (max 4000 characters). Give workpackage_id or wp_code to focus on one WP.",
       inputSchema: z.object({
         project_id: z.string(),
         workpackage_id: optionalText(),
@@ -1061,7 +1061,7 @@ export function registerTools(reg: Reg): void {
     {
       title: "Get portfolio summary",
       description:
-        "Portfolio overview: project counts per status and, for open projects, the ids with overdue milestones, gates awaiting a decision, blocked work packages, stale activity, missing target date or owner, schedule issues and open risks scored 15 or more.",
+        "Portfolio overview: project counts per status and, for open projects, the ids with overdue milestones, gates awaiting a decision, blocked work packages, stale activity, missing target date or owner, schedule issues and open risks scored 15 or more, and health per open project (state; reasons when not on track).",
       inputSchema: z.object({}),
       readOnly: true,
     },

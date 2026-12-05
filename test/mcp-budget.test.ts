@@ -27,7 +27,7 @@ export const BUDGETS: Record<string, number> = {
   res_list_risks: 700,
   res_read_context_tail2: 19200,
   // Portfolio summary, people and guide.
-  res_portfolio_summary: 400,
+  res_portfolio_summary: 500,
   res_list_persons: 300,
   res_guide_index: 500,
   res_guide_structure: 2600,

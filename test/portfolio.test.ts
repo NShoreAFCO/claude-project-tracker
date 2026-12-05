@@ -142,9 +142,10 @@ describe("portfolio summary", () => {
     await sql("UPDATE risk SET deleted_at = NULL WHERE project_id = ?", p);
     const s2 = await summary(db, TODAY);
     for (const k of Object.keys(s2) as Array<keyof typeof s2>) {
-      if (k === "by_status") continue;
+      if (k === "by_status" || k === "health") continue;
       expect(s2[k].project_ids).not.toContain(p);
     }
+    expect(JSON.stringify(s2.health)).not.toContain(`"${p}"`);
   });
 
   it("a deleted work package does not count as blocked", async () => {
