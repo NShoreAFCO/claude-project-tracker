@@ -762,7 +762,13 @@ export default {
       due14: "Nichts in den nächsten 14 Tagen fällig.",
       blocked: "Nichts wartend oder blockiert.",
       recent: "Keine Änderungen in den letzten 7 Tagen.",
+      // ready to close
+      ready: "Nichts wartet auf Ihren Abschluss.",
     },
+    // ready to close
+    ready: "Bereit zum Abschluss",
+    signOff: "Abnahme",
+    // /ready to close
     reached: "Erreicht",
     scopeLabel: "Umfang",
     scope: { assigned: "Mir zugewiesen", all: "Meine und nicht zugewiesene in meinen Projekten" },

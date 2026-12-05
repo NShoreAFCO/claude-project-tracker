@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { installFakeDom, type FDoc, type FEl } from "./fake-dom";
+import { dispatch, installFakeDom, type FDoc, type FEl } from "./fake-dom";
 
 // @ts-expect-error plain browser module without types
 import { t } from "../public/js/i18n.js";
 // @ts-expect-error plain browser module without types
 import { SECTIONS, myWorkSections, splitWork } from "../public/js/my-work.js";
+
+const forms = vi.hoisted(() => ({ markCompleteDialog: vi.fn() }));
+vi.mock("../public/js/forms.js", () => forms);
 
 const sectionOf = (root: FEl, key: string) =>
   root.querySelectorAll("section.mw-section").find((s) => s.dataset.section === key)!;
@@ -199,6 +202,7 @@ describe("myWorkSections", () => {
   const render = (
     data: {
       gates: Array<Record<string, unknown>>;
+      ready?: Array<Record<string, unknown>>;
       wps: Array<Record<string, unknown>>;
       recent: Array<Record<string, unknown>>;
     },
@@ -210,9 +214,10 @@ describe("myWorkSections", () => {
     return root;
   };
 
-  it("renders all five sections in SECTIONS order with counts", () => {
+  it("renders all six sections in SECTIONS order with counts", () => {
     const root = render({
       gates: [gate("g")],
+      ready: [wp("r")],
       wps: [
         wp("o", { end_date: "2026-01-09" }),
         wp("d", { end_date: "2026-01-10" }),
@@ -224,6 +229,7 @@ describe("myWorkSections", () => {
 
     expect(SECTIONS).toEqual([
       "decisions",
+      "ready",
       "overdue",
       "due14",
       "blocked",
@@ -236,7 +242,7 @@ describe("myWorkSections", () => {
       sections.map(
         (section) => section.querySelector("span.mw-count")!.textContent,
       ),
-    ).toEqual(["1", "1", "1", "1", "1"]);
+    ).toEqual(["1", "1", "1", "1", "1", "1"]);
     expect(
       sections.map(
         (section) => section.querySelector("h3")!.textContent,
@@ -250,7 +256,7 @@ describe("myWorkSections", () => {
     const root = render({ gates: [], wps: [], recent: [] });
     const sections = root.querySelectorAll("section.mw-section");
 
-    expect(sections).toHaveLength(5);
+    expect(sections).toHaveLength(6);
     for (const section of sections) {
       const key = section.dataset.section;
       expect(section.querySelector("ul.mw-list")).toBeNull();
@@ -391,6 +397,24 @@ describe("myWorkSections", () => {
       "#/p/project-2",
       "#/p/project-1",
     ]);
+  });
+
+  it("lists ready work with a link and, beside it, Mark complete; those rows leave the date sections", () => {
+    const sign = wp("r", { end_date: "2026-01-09", verification: "sign_off", progress: 100 });
+    const plain = wp("s", { status: "blocked", verification: "none", progress: 100 });
+    const root = render({ gates: [], ready: [sign, plain], wps: [sign, plain], recent: [] });
+    const section = sectionOf(root, "ready");
+
+    expect(hrefs(root, "ready")).toEqual(["#/p/project-r?wp=r", "#/p/project-s?wp=s"]);
+    expect(sectionOf(root, "overdue").querySelectorAll("li.mw-row")).toHaveLength(0);
+    expect(sectionOf(root, "blocked").querySelectorAll("li.mw-row")).toHaveLength(0);
+    expect(section.querySelectorAll("span.mw-signoff").map((b) => b.textContent)).toEqual([t("mw.signOff")]);
+    expect(section.querySelector("a.mw-link")!.querySelectorAll("button")).toHaveLength(0);
+
+    const button = section.querySelector("button.row-mark-done")!;
+    expect(button.textContent).toBe(t("markComplete"));
+    dispatch(doc, button, "click");
+    expect(forms.markCompleteDialog).toHaveBeenCalledWith("project-r", sign);
   });
 
   it("keeps markup-like titles as text and does not use innerHTML", () => {
