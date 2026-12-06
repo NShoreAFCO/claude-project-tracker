@@ -2332,12 +2332,14 @@ details.cat-empty[open] > summary.cat-head::before {
 }
 .tw-st {
   grid-column: st;
-  flex-wrap: wrap;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-end;
   gap: 4px;
 }
-/* a done work package that still has open work below it */
+/* a done work package that still has open work below it; narrow, so the title keeps its width on a phone */
 .tw-open-work {
-  max-width: 12em;
+  max-width: 8em;
   border-left: 4px solid var(--status-hold);
   padding-left: 4px;
   font-size: 12px;
