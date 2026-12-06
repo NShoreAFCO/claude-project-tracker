@@ -830,20 +830,24 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
   // New work packages that are leaves after the whole call and say nothing about themselves.
   const parents = new Set([...wps.values()].filter((w) => !w.deleted_at).map((w) => w.parent_id));
   const bare = plans.filter((p) => p.kind === "wp" && p.create && !parents.has(p.id) && !wps.get(p.id)!.description_md?.trim()).map((p) => p.index);
-  if (bare.length)
-    warnings.push({
-      code: "NO_DESCRIPTION",
-      entity: "workpackage",
-      entity_id: "",
-      related_id: "",
-      op: null,
-      ops: bare,
-      message: `${bare.length} new ${bare.length === 1 ? "task has" : "tasks have"} no description_md (get_guide structure).`,
-    });
+  // The entry is always kept: schedule warnings are cut to make room for it, since a later call cannot bring it back.
+  const noDescription: ApplyWarning | null = bare.length
+    ? {
+        code: "NO_DESCRIPTION",
+        entity: "workpackage",
+        entity_id: "",
+        related_id: "",
+        op: null,
+        ops: bare,
+        message: `${bare.length} new ${bare.length === 1 ? "task has" : "tasks have"} no description_md (get_guide structure).`,
+      }
+    : null;
+  const room = noDescription ? MAX_WARNINGS - 1 : MAX_WARNINGS;
+  const kept = noDescription ? [...warnings.slice(0, room), noDescription] : warnings.slice(0, room);
   return {
     ops: plans.map((p) => ({ ...(p.ref !== undefined ? { ref: p.ref } : {}), ...p.line })),
-    ...(warnings.length ? { warnings: warnings.slice(0, MAX_WARNINGS) } : {}),
-    ...(warnings.length > MAX_WARNINGS ? { warnings_more: warnings.length - MAX_WARNINGS } : {}),
+    ...(kept.length ? { warnings: kept } : {}),
+    ...(warnings.length > room ? { warnings_more: warnings.length - room } : {}),
   };
 }
 

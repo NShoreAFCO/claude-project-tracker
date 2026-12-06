@@ -1,4 +1,4 @@
-// Natural code order for work packages: WP1, WP1.1, WP1.2, WP2 ... WP10. The server keeps its own order; views sort here.
+// Natural code order for work packages: WP1, WP1.1, WP1.2, WP2 ... WP10. Views sort here; the Worker also imports compareCode (My work "Ready to close" order), so this module must stay free of imports and DOM access.
 
 const tokens = (code) => String(code).match(/\d+|[A-Za-z]+/g) ?? [];
 
