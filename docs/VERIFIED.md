@@ -11,15 +11,17 @@ Sources: the listed docs plus the installed `.d.ts` files. Where docs and types 
 | `@cloudflare/workers-oauth-provider` | 1.2.3 | |
 | `zod` | 4.6.7 | `agents` peer `^4` |
 | `jose` | 6.2.13 | JWT/JWKS verification (Access JWT + OIDC id_token) |
-| `wrangler` | 4.157.0 | 4.36.0–4.152.0 pull in a vulnerable `undici` via `miniflare`; peer `@cloudflare/workers-types ^5.20261103.1` |
-| `@cloudflare/vitest-plugin` | 1.5.1 | pins `wrangler` 4.157.0 and `zod` 4.6.6, keep both in step; **renamed** from `@cloudflare/vitest-pool-workers` (0.23.0 deprecated); peer `vitest ^4.1 \|\| ^5` |
+| `wrangler` | 4.171.0 | up to 4.170.0 pull in a vulnerable `ws` via `miniflare` (4.36.0–4.152.0 also `undici`); peer `@cloudflare/workers-types ^5.20261201.1` |
+| `@cloudflare/vitest-plugin` | 1.10.3 | 1.0.0–1.10.2 pull in a vulnerable `ws` via `miniflare`; pins `miniflare` 5.20261201.0-beta and `zod` 4.6.6, keep `wrangler` on the same `miniflare`; **renamed** from `@cloudflare/vitest-pool-workers` (0.23.0 deprecated); peer `vitest ^4.1 \|\| ^5` |
 | `vitest` | 5.0.5 | |
 | `typescript` | 5.9.3 | 7.x (Go port) deliberately not used |
-| `@cloudflare/workers-types` | 5.20261103.1 | |
+| `@cloudflare/workers-types` | 5.20261203.1 | |
 
-CI runs on Node 24 (local development verified on v24.19.0, 2026-10-25; dependency update v0.2.1 verified on v26.13.0, 2026-11-03).
+CI runs on Node 24 (local development verified on v24.19.0, 2026-10-25; dependency update v0.2.1 verified on v26.13.0, 2026-11-03; v0.8.1 on v24.19.0 with npm 11.17.0, 2026-12-06).
 
-npm 11 blocks install scripts. `allowScripts` in `package.json` approves `esbuild` and `workerd`.
+npm 11 blocks install scripts. `allowScripts` in `package.json` approves `esbuild` and `workerd` (update the `workerd` entry with every `wrangler` bump). `core-js-pure` (via `agents` → `mimetext`) stays unapproved: its postinstall only prints a banner.
+
+`overrides` in `package.json` set minimum versions for transitive packages with advisories: `hono` ^4.13.16, `@hono/node-server` ^2.1.6, `cross-spawn` ^7.1.1 (all via `agents` → `@modelcontextprotocol/sdk` / `client`), `ws` ^8.22.3 (via `miniflare`). Drop an entry once the direct dependency requires the fixed version itself.
 
 ## MCP transport — `agents/mcp/server`
 Docs: <https://developers.cloudflare.com/agents/model-context-protocol/protocol/transport/>, <https://developers.cloudflare.com/agents/model-context-protocol/apis/handler-api/>
