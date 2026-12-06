@@ -12,7 +12,7 @@ vi.mock("../public/js/project.js", () => ({
   dialogUnderlay: () => ({ renderGrid: false, closeTo: "#/" }),
   viewHashFor: (hash: string) => hash,
 }));
-vi.mock("../public/js/access.js", () => ({ loadMe: async () => null, POLICY: { locales: ["en", "de"] } }));
+vi.mock("../public/js/access.js", () => ({ loadMe: async () => null, getVersion: () => null, POLICY: { locales: ["en", "de"] } }));
 vi.mock("../public/js/userbar.js", () => ({ renderUserBar: () => {} }));
 vi.mock("../public/js/portfolio.js", () => ({ renderUpcoming: async () => {}, loadSummary: async () => null }));
 vi.mock("../public/js/sidebar.js", () => ({

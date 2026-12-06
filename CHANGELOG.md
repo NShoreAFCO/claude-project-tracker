@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.8.2 — 2026-12-06 (version in the sidebar)
+
+No migration. Deploy only. MCP unchanged.
+
+### Added
+- The sidebar shows the running tracker version under Log out ("Tracker Version: 0.8.2"; German "Tracker-Version: …"), also on localhost where Log out is hidden.
+- `GET /api/whoami` returns `version` (from `package.json`).
+
+Upgrade: `git fetch upstream && git merge upstream/main`, then `npm install`, `npm test`, `npm run check`, `npm run deploy`. No migration.
+
 ## v0.8.1 — 2026-12-06 (dependency security update)
 
 Security update of dependencies and CI actions. No code, schema or MCP changes. No migration. `npm audit` reports 0 vulnerabilities (was 7: 1 critical, 4 high, 2 moderate).

@@ -28,6 +28,7 @@ import { ConflictError, ForbiddenError, ValidationError } from "../data/util";
 import { getDashboardPrefs, openGates, putDashboardPrefs } from "../data/mydash";
 import { readyToClose, recentForMe } from "../data/mywork";
 import { handleUpload } from "./upload";
+import pkg from "../../package.json";
 import { userCaller } from "../auth/caller";
 import { REST_ACTIONS, requireAction, restAction, type Action } from "../auth/permissions";
 import { GITHUB_WEBHOOK_ROUTE } from "../webhook/github";
@@ -95,7 +96,11 @@ const route = (method: string, pattern: string, h: Handler) => {
 };
 
 // ---- session (registered first: these paths would otherwise match /api/context/:id)
-route("GET", "/api/whoami", async ({ db, by, identity }) => ({ identity, person: by.personId ? await getPerson(db, by.personId) : null }));
+route("GET", "/api/whoami", async ({ db, by, identity }) => ({
+  identity,
+  person: by.personId ? await getPerson(db, by.personId) : null,
+  version: pkg.version,
+}));
 route("GET", "/api/context/bundle", async ({ db, url }) => bundle(url, db));
 
 // ---- projects

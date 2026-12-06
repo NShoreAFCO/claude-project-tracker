@@ -1816,6 +1816,16 @@ details.cat-empty[open] > summary.cat-head::before {
   border-top: 1px solid var(--color-border);
   border-radius: 0;
 }
+/* Version line: at the bottom; directly under logout when logout is shown (hidden on local dev). */
+.sidebar .nav-version {
+  margin: auto 0 0;
+  padding: 0.3rem calc(0.7rem + 3px);
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+}
+.sidebar .nav-logout + .nav-version {
+  margin-top: 0;
+}
 .underlay-wp,
 .underlay-milestone,
 .underlay-gate {

@@ -1,7 +1,7 @@
 // Entry point: hash router (#/, #/gantt, #/inbox, #/search?q=…, #/p/<id>[/context][?wp=…|?ms=…]), nav and search.
 import config from "../instance/config.js";
 import { t, setLocale } from "./i18n.js";
-import { loadMe, POLICY } from "./access.js";
+import { loadMe, getVersion, POLICY } from "./access.js";
 import { renderUserBar } from "./userbar.js";
 import { api } from "./api.js";
 import { h, clear, toastError } from "./dom.js";
@@ -71,6 +71,7 @@ function renderNav() {
     filterCategory: state.filter.category,
     inboxCount: state.inboxCount,
     hostname: location.hostname,
+    version: getVersion(),
   });
   renderSidebar(nav, model, { h, clear, t, catLabel, onCategory: pickCategory });
   navToggle.textContent = t("navMenu");

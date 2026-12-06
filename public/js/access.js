@@ -24,16 +24,23 @@ export const MIN_ROLE = {
 };
 
 let me = null;
+let version = null;
 
 /** Loads and caches the current person. */
 export async function loadMe() {
   try {
     const result = await api.whoami();
     me = result.person;
+    version = typeof result.version === "string" ? result.version : null;
   } catch {
     me = null;
   }
   return me;
+}
+
+/** Returns the cached app version (package.json, from /api/whoami), or null. */
+export function getVersion() {
+  return version;
 }
 
 /** Returns the cached current person. */
