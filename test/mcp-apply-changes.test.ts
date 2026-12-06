@@ -190,13 +190,78 @@ async function snapshot(pid: string): Promise<unknown> {
   return { wps: norm(full.workpackages), ms: norm(full.milestones), events: norm(evs) };
 }
 
+describe("apply_changes: new task without description", () => {
+  const entry = (ops: number[], message: string) => ({ code: "NO_DESCRIPTION", entity: "workpackage", ops, message });
+
+  it("warns once for all new leaves with an empty or whitespace description; the batch applies", async () => {
+    const pid = await project();
+    const out = await apply(pid, [
+      { op: "wp", code: "A", title: "No description" },
+      { op: "wp", code: "B", title: "Described", description_md: "Produces a report." },
+      { op: "wp", code: "C", title: "Blank", description_md: "  \n " },
+      { op: "ms", title: "M" },
+    ]);
+    expect(out.warnings).toEqual([entry([0, 2], "2 new tasks have no description_md (get_guide structure).")]);
+    expect(out.ops).toHaveLength(4);
+    expect((await counts(pid)).wps).toBe(3);
+  });
+
+  it("names a single task in the singular", async () => {
+    const pid = await project();
+    const out = await apply(pid, [{ op: "wp", code: "A", title: "A" }]);
+    expect(out.warnings).toEqual([entry([0], "1 new task has no description_md (get_guide structure).")]);
+  });
+
+  it("no warning when every new task has a description", async () => {
+    const pid = await project();
+    const out = await apply(pid, [{ op: "wp", code: "A", title: "A", description_md: "Produces A." }]);
+    expect(out.warnings).toBeUndefined();
+  });
+
+  it("no warning for a new WP that has a child at the end of the batch", async () => {
+    const pid = await project();
+    await wp(pid, { code: "S", title: "Stored" });
+    const out = await apply(pid, [
+      { op: "wp", code: "P", title: "Parent" },
+      { op: "wp", code: "T", title: "Child", parent_id: "@P", description_md: "Produces T." },
+      { op: "wp", code: "Q", title: "New parent of a stored WP" },
+      { op: "wp", wp_code: "S", parent_id: "@Q" },
+    ]);
+    expect(out.warnings).toBeUndefined();
+  });
+
+  it("keeps the entry when the schedule warnings alone reach the cap", async () => {
+    const pid = await project();
+    const ops: Op[] = [{ op: "wp", code: "P", title: "Parent", start_date: "2026-05-01", end_date: "2026-05-10" }];
+    for (let i = 0; i < 60; i++) ops.push({ op: "wp", code: `C${i}`, title: `Child ${i}`, parent_id: "@P", start_date: "2026-06-01", end_date: "2026-06-05" });
+    const out = await apply(pid, ops);
+    expect(out.warnings).toHaveLength(50);
+    expect(out.warnings[49]).toMatchObject({ code: "NO_DESCRIPTION", ops: expect.any(Array) });
+    expect(out.warnings[49].ops).toHaveLength(60);
+    expect(out.warnings.slice(0, 49).every((w: any) => w.code !== "NO_DESCRIPTION")).toBe(true);
+    expect(out.warnings_more).toBeGreaterThan(0);
+  });
+
+  it("updates never warn", async () => {
+    const pid = await project();
+    const id = await wp(pid, { code: "A", title: "A", description_md: "Old text" });
+    await wp(pid, { code: "B", title: "B" });
+    const out = await apply(pid, [
+      { op: "wp", id, description_md: "" },
+      { op: "wp", wp_code: "B", title: "B renamed" },
+    ]);
+    expect(out.warnings).toBeUndefined();
+  });
+});
+
 describe("apply_changes: happy path", () => {
   it("a 20-op build stores the same rows and events as 20 single calls", async () => {
     const a = await project();
     const b = await project();
     const t0 = Date.now();
     const out = await apply(a, BUILD);
-    expect(out.warnings).toBeUndefined();
+    // No schedule warnings; only the one entry for the new tasks without a description.
+    expect(out.warnings.map((w: any) => w.code)).toEqual(["NO_DESCRIPTION"]);
     expect(out.ops).toHaveLength(20);
     expect(out.ops[7].ref).toBe("t3");
     expect(out.ops[18].ref).toBe("gate");
@@ -289,8 +354,10 @@ describe("apply_changes: happy path", () => {
       { op: "wp", code: "A", title: "A", start_date: "2026-05-01", end_date: "2026-05-10" },
       { op: "wp", code: "B", title: "B", start_date: "2026-05-05", end_date: "2026-05-20", depends_on: ["@A"] },
     ]);
-    expect(out.warnings).toHaveLength(1);
+    expect(out.warnings).toHaveLength(2);
     expect(out.warnings[0]).toMatchObject({ op: 1, code: "DEP_START_BEFORE_PRED_END", entity_id: out.ops[1].id });
+    // The missing-description entry comes after the schedule warnings.
+    expect(out.warnings[1]).toMatchObject({ code: "NO_DESCRIPTION", ops: [0, 1] });
   });
 
   it("a 100-op call (local timing)", async () => {

@@ -2,6 +2,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { describe, expect, it } from "vitest";
 import { mcpApiHandler } from "../src/mcp/server";
 import type { Env } from "../src/types";
+import { call as restCall, installTestKeys, userJwt } from "./helpers";
 
 let id = 0;
 async function rpc(method: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -31,6 +32,74 @@ const data = async (name: string, args: Record<string, unknown>): Promise<any> =
   expect(r.isError, r.content?.[0]?.text).toBeFalsy();
   return JSON.parse(r.content[0].text);
 };
+
+describe("MCP list_persons by project", () => {
+  it("returns only the persons the project references, with their roles", async () => {
+    const inside = await data("upsert_person", { name: "Lists Inside" });
+    const outside = await data("upsert_person", { name: "Lists Outside" });
+    const p = await data("create_project", { title: "Lists People", sponsor: inside.id });
+    const rows = await data("list_persons", { project_id: p.id });
+    expect(rows.find((r: { id: string }) => r.id === inside.id).project_roles).toEqual(["sponsor"]);
+    expect(rows.map((r: { id: string }) => r.id)).not.toContain(outside.id);
+    expect(rows[0].phone).toBeUndefined();
+    const all = await data("list_persons", {});
+    expect(all.map((r: { id: string }) => r.id)).toContain(outside.id);
+    expect(all[0].project_roles).toBeUndefined();
+  });
+
+  it("an unknown project is a tool error", async () => {
+    const r = await call("list_persons", { project_id: "no-such" });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain("project no-such not found");
+  });
+});
+
+describe("MCP get_portfolio_summary health", () => {
+  type Entry = { id: string; reasons?: string[] };
+  const stateOf = (health: Record<string, Array<string | Entry>>, pid: string): { state: string; entry: string | Entry } | null => {
+    for (const [state, list] of Object.entries(health)) {
+      const entry = list.find((e) => (typeof e === "string" ? e : e.id) === pid);
+      if (entry !== undefined) return { state, entry };
+    }
+    return null;
+  };
+
+  it("groups open projects by state, reasons only when not on track, the same state as the REST detail", async () => {
+    await installTestKeys();
+    const late = await data("create_project", { title: "Health late", owner: "Owner", target_date: "2099-01-01" });
+    await data("upsert_milestone", { project_id: late.id, title: "Ancient milestone", due_date: "2000-01-01" });
+    const fine = await data("create_project", { title: "Health fine", owner: "Owner", target_date: "2099-01-01" });
+    const bare = await data("create_project", { title: "Health bare" });
+
+    const s = await data("get_portfolio_summary", {});
+    const lateHit = stateOf(s.health, late.id)!;
+    expect(lateHit.state).toBe("late");
+    const reasons = (lateHit.entry as Entry).reasons!;
+    expect(reasons[0]).toMatch(/^Ancient milestone overdue \d+d$/);
+    expect(reasons.length).toBeLessThanOrEqual(3);
+
+    const fineHit = stateOf(s.health, fine.id)!;
+    expect(fineHit.state).toBe("on_track");
+    expect(fineHit.entry).toBe(fine.id);
+
+    // Same state as the dashboard's project detail.
+    const restHealth = async (pid: string) =>
+      ((await (await restCall(`/api/projects/${pid}`, { jwt: await userJwt() })).json()) as { health: { state: string } | null }).health;
+    expect((await restHealth(late.id))?.state).toBe("late");
+    expect((await restHealth(fine.id))?.state).toBe("on_track");
+
+    // A project without dates: no health means left out of every group; with health it is a plain id.
+    const bareRest = await restHealth(bare.id);
+    const bareHit = stateOf(s.health, bare.id);
+    if (bareRest === null) expect(bareHit).toBeNull();
+    else expect(bareHit).toEqual({ state: bareRest.state, entry: bare.id });
+    // An idea project has no health.
+    const idea = await data("create_project", { title: "Health idea", status: "idea" });
+    expect(stateOf((await data("get_portfolio_summary", {})).health, idea.id)).toBeNull();
+    // Empty states are left out.
+    for (const list of Object.values(s.health)) expect((list as unknown[]).length).toBeGreaterThan(0);
+  });
+});
 
 describe("MCP list limits", () => {
   it("search: default 10, more, limit, kind", async () => {

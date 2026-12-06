@@ -1,4 +1,4 @@
-// Entry point: hash router (#/, #/gantt, #/inbox, #/search?q=…, #/p/<id>[/context]), nav and search.
+// Entry point: hash router (#/, #/gantt, #/inbox, #/search?q=…, #/p/<id>[/context][?wp=…|?ms=…]), nav and search.
 import config from "../instance/config.js";
 import { t, setLocale } from "./i18n.js";
 import { loadMe, POLICY } from "./access.js";
@@ -11,6 +11,7 @@ import { renderUpcoming, loadSummary } from "./portfolio.js";
 import { renderMyWork, legacyWorkHash } from "./my-work-page.js";
 import { renderInbox } from "./inbox.js";
 import { openProject, tabFromSegment, dialogUnderlay, viewHashFor } from "./project.js";
+import { parseHash, linkTarget, linkFilter, wpHash, msHash } from "./links.js";
 import { renderPeople } from "./people.js";
 import { renderTrash } from "./trash.js";
 import { sidebarModel, renderSidebar, createDrawer, goHome } from "./sidebar.js";
@@ -122,38 +123,25 @@ function renderSearch() {
   };
 }
 
+// ---- search hit link: a work package or milestone hit is a real link to its row; project and context document
+// hits open the project dialog directly
+function searchHitLink(hit) {
+  const text = `${hit.title} (${hit.project_id})`;
+  const rowHash = { workpackage: wpHash, milestone: msHash }[hit.kind];
+  if (rowHash) return h("a.linkbtn", { href: rowHash(hit.project_id, hit.id) }, text);
+  const open = () => openProject(hit.project_id, hit.kind === "context_doc" ? { tab: "context", openDoc: hit.id } : {});
+  return h("button.linkbtn", { type: "button", on: { click: open } }, text);
+}
+
 async function renderSearchResults(q) {
   clear(main, h("h2", t("searchResults", { q })), h("p", t("loading")));
   const hits = await api.search(q);
   const list = h("ul.timeline");
   for (const hit of hits) {
-    const label = { project: t("ownerKind.project"), workpackage: t("ownerKind.workpackage"), context_doc: t("tabContext") }[hit.kind];
-    list.append(
-      h(
-        "li",
-        h("span.who", label),
-        h(
-          "div",
-          h(
-            "button.linkbtn",
-            {
-              type: "button",
-              on: { click: () => openProject(hit.project_id, hit.kind === "context_doc" ? { tab: "context", openDoc: hit.id } : {}) },
-            },
-            `${hit.title} (${hit.project_id})`,
-          ),
-          h("div.meta", hit.snippet),
-        ),
-      ),
-    );
+    const label = { project: t("ownerKind.project"), workpackage: t("ownerKind.workpackage"), milestone: t("milestone"), context_doc: t("tabContext") }[hit.kind];
+    list.append(h("li", h("span.who", label), h("div", searchHitLink(hit), h("div.meta", hit.snippet))));
   }
   clear(main, h("h2", t("searchResults", { q })), hits.length ? list : h("p.empty", t("searchNone")));
-}
-
-function parseHash(hash = location.hash) {
-  const raw = hash.replace(/^#/, "") || "/";
-  const [path, query = ""] = raw.split("?");
-  return { parts: path.split("/").filter(Boolean).map(decodeURIComponent), params: new URLSearchParams(query) };
 }
 
 async function renderView() {
@@ -179,7 +167,7 @@ async function route() {
   // the old personal views live on the My work page now; replace the entry so Back does not bounce
   const moved = legacyWorkHash(location.hash);
   if (moved) history.replaceState(null, "", moved);
-  const { parts } = parseHash();
+  const { parts, params } = parseHash(location.hash);
   try {
     if (!state.projects.length) await loadProjects();
     if (parts[0] === "p" && parts[1]) {
@@ -191,7 +179,7 @@ async function route() {
         renderGrid(main, state);
       }
       document.querySelectorAll("dialog[open]").forEach((d) => d.close());
-      openProject(parts[1], { tab: tabFromSegment(parts[2]), lastBase: under.closeTo });
+      openProject(parts[1], { tab: tabFromSegment(parts[2]), target: linkTarget(params), filter: linkFilter(params), lastBase: under.closeTo });
       return;
     }
     // navigating to a base view closes any open popup (project, forms, dialogs)

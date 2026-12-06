@@ -126,7 +126,18 @@ export type ApplyOptions = {
   /** Per-op schema check: returns the op's fields or throws a ValidationError naming the path. */
   parse?: (op: unknown, index: number) => Obj;
 };
-export type ApplyResult = { ops: Obj[]; warnings?: Array<ScheduleIssue & { op: number | null }>; warnings_more?: number };
+/** One entry for all work packages the call creates as leaves without a description. A hint, never a refusal. */
+export type NoDescription = {
+  code: "NO_DESCRIPTION";
+  entity: "workpackage";
+  entity_id: "";
+  related_id: "";
+  op: null;
+  ops: number[];
+  message: string;
+};
+export type ApplyWarning = (ScheduleIssue & { op: number | null }) | NoDescription;
+export type ApplyResult = { ops: Obj[]; warnings?: ApplyWarning[]; warnings_more?: number };
 
 type Plan = {
   index: number;
@@ -808,7 +819,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
   // ---- Result.
   const touched = new Set(plans.map((p) => p.id));
   const seen = new Set<string>();
-  const warnings: Array<ScheduleIssue & { op: number | null }> = [];
+  const warnings: ApplyWarning[] = [];
   for (const s of schedule.issues) {
     if (!touched.has(s.entity_id) && !(s.related_id && touched.has(s.related_id))) continue;
     const k = `${s.code}|${s.entity}|${s.entity_id}|${s.related_id}`;
@@ -816,10 +827,27 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     seen.add(k);
     warnings.push(tag(s));
   }
+  // New work packages that are leaves after the whole call and say nothing about themselves.
+  const parents = new Set([...wps.values()].filter((w) => !w.deleted_at).map((w) => w.parent_id));
+  const bare = plans.filter((p) => p.kind === "wp" && p.create && !parents.has(p.id) && !wps.get(p.id)!.description_md?.trim()).map((p) => p.index);
+  // The entry is always kept: schedule warnings are cut to make room for it, since a later call cannot bring it back.
+  const noDescription: ApplyWarning | null = bare.length
+    ? {
+        code: "NO_DESCRIPTION",
+        entity: "workpackage",
+        entity_id: "",
+        related_id: "",
+        op: null,
+        ops: bare,
+        message: `${bare.length} new ${bare.length === 1 ? "task has" : "tasks have"} no description_md (get_guide structure).`,
+      }
+    : null;
+  const room = noDescription ? MAX_WARNINGS - 1 : MAX_WARNINGS;
+  const kept = noDescription ? [...warnings.slice(0, room), noDescription] : warnings.slice(0, room);
   return {
     ops: plans.map((p) => ({ ...(p.ref !== undefined ? { ref: p.ref } : {}), ...p.line })),
-    ...(warnings.length ? { warnings: warnings.slice(0, MAX_WARNINGS) } : {}),
-    ...(warnings.length > MAX_WARNINGS ? { warnings_more: warnings.length - MAX_WARNINGS } : {}),
+    ...(kept.length ? { warnings: kept } : {}),
+    ...(warnings.length > room ? { warnings_more: warnings.length - room } : {}),
   };
 }
 

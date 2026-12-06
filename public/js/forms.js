@@ -117,9 +117,64 @@ export function wpVerificationOptions(existing, methods) {
   });
 }
 
-/** [[id, "Name (Company)"]] of all live persons, for pickers. */
-export async function personOptions() {
-  return (await api.persons()).map((p) => [p.id, p.company ? `${p.name} (${p.company})` : p.name]);
+/**
+ * [[id, "Name (Company)"]] of all live persons, for pickers. With a project id the persons that project references
+ * come first (both parts keep the server's name order); `inProject` on the result says how many those are.
+ */
+export async function personOptions(projectId) {
+  const [all, own] = await Promise.all([
+    api.persons(),
+    // the order is a convenience: if it cannot be read, the plain list stays
+    projectId ? api.persons({ project_id: projectId }).catch(() => []) : [],
+  ]);
+  const ids = new Set(own.map((p) => p.id));
+  const first = all.filter((p) => ids.has(p.id));
+  const options = [...first, ...all.filter((p) => !ids.has(p.id))].map((p) => [p.id, p.company ? `${p.name} (${p.company})` : p.name]);
+  options.inProject = first.length;
+  return options;
+}
+
+// ---- person pickers of an existing project: "In this project", then "Everyone else"
+
+const PERSON_PICKERS = ["owner", "sponsor", "decision_maker", "priority_stakeholders", "verified_by"];
+
+/** Put the person entries of one picker under the two group headings; "none", "other" and the legend stay in place. */
+function groupPicker(box, persons, isChecklist) {
+  const idOf = (el) => (isChecklist ? el.querySelector("input") : el)?.getAttribute("value");
+  const inProject = new Set(persons.slice(0, persons.inProject).map(([v]) => v));
+  const known = new Set(persons.map(([v]) => v));
+  const children = [...box.children];
+  const entries = children.filter((el) => known.has(idOf(el)));
+  const start = children.indexOf(entries[0]);
+  const others = children.filter((el) => !known.has(idOf(el)));
+  // read before building the groups: an option moved into one leaves the select, which then drops its value
+  const selected = box.value;
+  const groups = [
+    [t("pickerInProject"), entries.filter((el) => inProject.has(idOf(el)))],
+    [t("pickerEveryoneElse"), entries.filter((el) => !inProject.has(idOf(el)))],
+  ].flatMap(([label, members]) => (isChecklist ? [h("div.meta", label), ...members] : [h("optgroup", { label }, members)]));
+  // appending a child that is already there moves it, so this rewrites the order
+  box.append(...others.slice(0, start), ...groups, ...others.slice(start));
+  if (!isChecklist) box.value = selected;
+}
+
+/** formDialog, with the person pickers grouped when `persons` (from personOptions) starts with the project's people. */
+function projectFormDialog(spec, persons) {
+  if (!persons.inProject || persons.inProject === persons.length) return formDialog(spec);
+  // the intro node is the handle on the form, which formDialog builds before it returns
+  const anchor = spec.intro || h("span", { hidden: true });
+  const done = formDialog({ ...spec, intro: anchor });
+  const form = anchor.parentNode;
+  if (!form) return done;
+  for (const f of spec.fields) {
+    if (!PERSON_PICKERS.includes(f.name)) continue;
+    const isChecklist = f.type === "checklist";
+    const box = isChecklist
+      ? [...form.querySelectorAll("fieldset.checklist")].find((x) => x.id.startsWith(`f-${f.name}-`))
+      : form.querySelector(`select[name="${f.name}"]`);
+    if (box) groupPicker(box, persons, isChecklist);
+  }
+  return done;
 }
 
 /** Create (existing = null) or edit a project. `workpackages` (tree) lets the status dropdown refuse Done while WPs are open. */
@@ -128,7 +183,7 @@ export async function projectForm(existing, { workpackages = [] } = {}) {
   let persons = [];
   let me = null;
   try {
-    [persons, me] = await Promise.all([personOptions(), getMe()]);
+    [persons, me] = await Promise.all([personOptions(existing?.id), getMe()]);
   } catch (e) {
     toastError(e);
   }
@@ -136,7 +191,7 @@ export async function projectForm(existing, { workpackages = [] } = {}) {
   const doneBlocked = open.length > 0 && existing.status !== "done";
   const doneTip = doneBlocked ? t("doneBlockedByOpen", { list: open.map((w) => w.title).join(", ") }) : "";
   const statusOptions = projectStatusOptions(existing, doneBlocked, doneTip);
-  return formDialog({
+  const spec = {
     title: existing ? t("formProjectEdit") : t("formProjectNew"),
     narrow: false,
     fields: [
@@ -252,7 +307,8 @@ export async function projectForm(existing, { workpackages = [] } = {}) {
       changed(existing.id);
       return res;
     },
-  });
+  };
+  return projectFormDialog(spec, persons);
 }
 
 /** Create or edit a work package. tree = WP tree of the project (for parent / depends_on choices), milestones for blocked_by references. */
@@ -260,13 +316,13 @@ export async function wpForm(projectId, existing, tree, parentId = null, milesto
   const w = existing || {};
   let persons = [];
   try {
-    persons = await personOptions();
+    persons = await personOptions(projectId);
   } catch (e) {
     toastError(e);
   }
   const parents = [["", t("fNoParent")], ...wpOptions(tree, existing?.id)];
   const deps = (w.depends_on && (Array.isArray(w.depends_on) ? w.depends_on : safeJson(w.depends_on))) || [];
-  return formDialog({
+  const spec = {
     title: existing ? t("formWpEdit") : t("formWpNew"),
     narrow: false,
     fields: [
@@ -401,7 +457,8 @@ export async function wpForm(projectId, existing, tree, parentId = null, milesto
       changed(projectId);
       return res;
     },
-  });
+  };
+  return projectFormDialog(spec, persons);
 }
 
 /** Create (existing = null) or edit a milestone. tree = WP tree of the project. */
@@ -527,12 +584,12 @@ export async function markCompleteDialog(projectId, wp) {
   let me = null;
   if (needsVerifier) {
     try {
-      [persons, me] = await Promise.all([personOptions(), getMe()]);
+      [persons, me] = await Promise.all([personOptions(projectId), getMe()]);
     } catch (e) {
       toastError(e);
     }
   }
-  return formDialog({
+  const spec = {
     title: t("markCompleteTitle", { name: wp.title }),
     narrow: true,
     submitLabel: t("markComplete"),
@@ -561,7 +618,8 @@ export async function markCompleteDialog(projectId, wp) {
       changed(projectId);
       return res || { ok: true };
     },
-  });
+  };
+  return projectFormDialog(spec, persons);
 }
 
 /** Link (upsert by repo + name) a branch, fork or worktree. */

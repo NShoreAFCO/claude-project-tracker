@@ -14,7 +14,7 @@ export const BUDGETS: Record<string, number> = {
   def_apply_changes: 700,
   res_upsert_wp_update: 200,
   res_log_progress_wp: 200,
-  res_apply_changes_20: 1400,
+  res_apply_changes_20: 1600,
   res_get_project_default: 1600,
   res_get_project_full: 78600,
   res_get_project_summary: 1600,
@@ -26,6 +26,14 @@ export const BUDGETS: Record<string, number> = {
   res_search_default: 1700,
   res_list_risks: 700,
   res_read_context_tail2: 19200,
+  // Portfolio summary, people and guide.
+  res_portfolio_summary: 500,
+  res_list_persons: 300,
+  res_guide_index: 500,
+  res_guide_structure: 3000,
+  def_list_persons: 600,
+  // people of one project
+  res_list_persons_project: 300,
 };
 
 let id = 0;
@@ -80,6 +88,13 @@ describe("MCP size budgets", () => {
     measured.res_list_projects = len(await call("list_projects", {}));
     measured.res_search_default = len(await call("search", { query: "Work package" }));
     measured.res_list_risks = len(await call("list_risks", { project_id: p.id }));
+    // Portfolio summary, people and guide.
+    measured.def_list_persons = JSON.stringify(tools.find((t) => t.name === "list_persons")).length;
+    measured.res_portfolio_summary = len(await call("get_portfolio_summary", {}));
+    measured.res_list_persons = len(await call("list_persons", {}));
+    measured.res_list_persons_project = len(await call("list_persons", { project_id: p.id }));
+    measured.res_guide_index = len(await call("get_guide", {}));
+    measured.res_guide_structure = len(await call("get_guide", { topic: "structure" }));
     // Writes last: they change the project.
     const wp = JSON.parse((await call("get_project", { id: p.id, wp: p.leafWp.code })).content[0].text).workpackage;
     measured.res_upsert_wp_update = len(await call("upsert_workpackage", { project_id: p.id, id: wp.id, status: "doing" }));

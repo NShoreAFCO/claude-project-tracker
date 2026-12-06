@@ -361,14 +361,58 @@ export async function upsertPerson(
   return getPerson(db, String(row.id));
 }
 
-export async function listPersons(db: D1Database, opts: { users_only?: boolean; include_deleted?: boolean } = {}): Promise<PersonRow[]> {
+export async function listPersons(
+  db: D1Database,
+  opts: { users_only?: boolean; include_deleted?: boolean; project_id?: string } = {},
+): Promise<Array<PersonRow & { project_roles?: ProjectRole[] }>> {
+  const roles = opts.project_id === undefined ? null : await projectPersonRoles(db, opts.project_id);
   const where: string[] = [];
-  if (!opts.include_deleted) where.push("deleted_at IS NULL");
+  const binds: string[] = [];
+  // a project's people are always live persons
+  if (roles || !opts.include_deleted) where.push("deleted_at IS NULL");
   if (opts.users_only) where.push("access_role IS NOT NULL AND email IS NOT NULL");
+  if (roles) {
+    where.push("id IN (SELECT value FROM json_each(?))");
+    binds.push(JSON.stringify([...roles.keys()]));
+  }
   const { results } = await db
     .prepare(`SELECT ${PERSON_COLS} FROM person${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY name COLLATE NOCASE, id`)
+    .bind(...binds)
     .all<PersonRow>();
-  return results;
+  return roles ? results.map((p) => ({ ...p, project_roles: [...roles.get(p.id)!].sort() })) : results;
+}
+
+// ---- people of one project, derived from its own references (no project-scoped person records)
+
+export type ProjectRole = "owner" | "sponsor" | "decision_maker" | "wp_owner" | "stakeholder";
+
+/**
+ * Person id → the roles in which a live project references that person: project owner, sponsor, decision maker,
+ * owners and priority stakeholders of its live work packages. Free-text references are not persons.
+ * 404 for an unknown or trashed project.
+ */
+async function projectPersonRoles(db: D1Database, projectId: string): Promise<Map<string, Set<ProjectRole>>> {
+  const project = await db.prepare(`SELECT id FROM project WHERE id = ? AND ${LIVE()}`).bind(projectId).first();
+  if (!project) throw new NotFoundError(`project ${projectId} not found`);
+  const { results } = await db
+    .prepare(
+      `SELECT owner_person_id AS person_id, 'owner' AS role FROM project WHERE id = ?1
+       UNION SELECT sponsor_person_id, 'sponsor' FROM project WHERE id = ?1
+       UNION SELECT decision_maker_person_id, 'decision_maker' FROM project WHERE id = ?1
+       UNION SELECT owner_person_id, 'wp_owner' FROM workpackage WHERE project_id = ?1 AND ${LIVE()}
+       UNION SELECT s.person_id, 'stakeholder' FROM wp_stakeholder s
+         JOIN workpackage w ON w.id = s.workpackage_id WHERE w.project_id = ?1 AND ${LIVE("w")}`,
+    )
+    .bind(projectId)
+    .all<{ person_id: string | null; role: ProjectRole }>();
+  const out = new Map<string, Set<ProjectRole>>();
+  for (const r of results) {
+    if (!r.person_id) continue;
+    let set = out.get(r.person_id);
+    if (!set) out.set(r.person_id, (set = new Set()));
+    set.add(r.role);
+  }
+  return out;
 }
 
 /**

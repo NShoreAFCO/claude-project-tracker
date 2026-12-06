@@ -184,6 +184,13 @@ Order the ops so a reference always points to an earlier op.
 
 The result lists one line per op (`ref`, `id`, `code`, `version`) and any warnings. If one op fails, nothing is written and the error names the op (`failed.index`).
 
+## Task descriptions
+
+- Give every task you create a short `description_md` (2–5 lines): what it produces, how it is checked, and the path or link of the local document it works from. People read it in the task's pop-out; `get_project` summary and outline leave it out.
+- Attach a context document to a task (`write_context`) only for real material such as a spec, test plan or notes, not to repeat the description.
+
+`apply_changes` does not refuse a task without a description. It adds one `NO_DESCRIPTION` warning for all new work packages that have no sub-items and an empty `description_md`; its `ops` list the op indices. Updates never warn.
+
 ## Project handoff
 
 Keep exactly one `HANDOFF.md` in each project folder.
@@ -258,6 +265,7 @@ Before finishing project creation, verify that:
 - [ ] Every `parent_id` matches the level implied by `code`.
 - [ ] Tasks use one continuous `T01` to `Tnn` sequence.
 - [ ] Every task is under a sub-WP.
+- [ ] Every new task has a short `description_md`.
 - [ ] Content WPs, milestones, and gates were created together with the project.
 - [ ] Every gate has correct `requires`, `unlocks`, and `gate=true`.
 - [ ] No gate unlocks WP1 or WP2.

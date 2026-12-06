@@ -11,6 +11,7 @@ import { POLICY } from "../policy";
 import { latestDecisionSql } from "./gates";
 import { riskSummaries } from "./risks";
 import { personOuts, personRefOut } from "./persons";
+import { healthByProject, healthReasonTexts } from "./health";
 
 export type Counter = { count: number; project_ids: string[] };
 export type PortfolioSummary = {
@@ -23,7 +24,31 @@ export type PortfolioSummary = {
   missing_owner: Counter;
   schedule_issues: Counter;
   open_high_risks: Counter;
+  health: PortfolioHealth;
 };
+/** Open projects grouped by health state; empty states and projects without health are left out. */
+export type PortfolioHealth = Partial<
+  Record<"late" | "at_risk" | "stalled", Array<{ id: string; reasons?: string[] }>> & Record<"on_hold" | "on_track", string[]>
+>;
+
+const HEALTH_ORDER = ["late", "at_risk", "stalled", "on_hold", "on_track"] as const;
+
+/** Health of the given open projects in one healthByProject call, grouped by state (ids sorted). */
+async function portfolioHealth(db: D1Database, today: string, projectIds: string[]): Promise<PortfolioHealth> {
+  const byId = await healthByProject(db, today, projectIds);
+  const out: Record<string, unknown[]> = {};
+  for (const id of [...projectIds].sort()) {
+    const h = byId.get(id);
+    if (!h) continue;
+    let entry: unknown = id;
+    if (h.state !== "on_track" && h.state !== "on_hold") {
+      const reasons = healthReasonTexts(h);
+      entry = reasons.length ? { id, reasons } : { id };
+    }
+    (out[h.state] ??= []).push(entry);
+  }
+  return Object.fromEntries(HEALTH_ORDER.filter((s) => out[s]).map((s) => [s, out[s]])) as PortfolioHealth;
+}
 
 const PROJECT_STATUSES = ["idea", "active", "on_hold", "done", "abandoned"];
 const counter = (project_ids: string[]): Counter => ({ count: project_ids.length, project_ids });
@@ -108,6 +133,7 @@ export const QUERIES: Record<
  * Portfolio counters as of `today` (YYYY-MM-DD). by_status counts all live projects; every other counter
  * covers open projects only (not done/abandoned). Stale reuses isStale/staleDaysFor, risks riskSummaries
  * (high = score >= 15), schedule issues are the stored ones ("[]" computed and clean, NULL not computed).
+ * health groups the open projects by health state (the dashboard's rules, one healthByProject call).
  */
 export async function summary(db: D1Database, today: string): Promise<PortfolioSummary> {
   const statusRows = await db
@@ -131,13 +157,18 @@ export async function summary(db: D1Database, today: string): Promise<PortfolioS
     .map(([id]) => id)
     .sort();
 
-  const [overdue, gates, blocked, issues, noTarget, noOwner] = await Promise.all([
+  const [overdue, gates, blocked, issues, noTarget, noOwner, health] = await Promise.all([
     ids(db, QUERIES.overdue_milestones(today)),
     ids(db, QUERIES.gates_awaiting_decision(today)),
     ids(db, QUERIES.blocked(today)),
     ids(db, QUERIES.schedule_issues(today)),
     ids(db, QUERIES.missing_target_date(today)),
     ids(db, QUERIES.missing_owner(today)),
+    portfolioHealth(
+      db,
+      today,
+      open.results.map((p) => p.id),
+    ),
   ]);
   return {
     by_status,
@@ -149,6 +180,7 @@ export async function summary(db: D1Database, today: string): Promise<PortfolioS
     missing_owner: counter(noOwner),
     schedule_issues: counter(issues),
     open_high_risks: counter(highRisk),
+    health,
   };
 }
 

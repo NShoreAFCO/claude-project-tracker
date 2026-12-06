@@ -383,6 +383,15 @@ export default {
   newPerson: "Add person",
   myProfile: "My profile",
   noPeople: "No people yet.",
+  // people of one project: view filter and pickers
+  peopleProjectFilter: "Filter by project",
+  peopleAll: "All people",
+  peopleCount: "{n} people",
+  peopleCountOne: "{n} person",
+  noPeopleInProject: "This project names no people yet.",
+  projectRole: { owner: "Owner", sponsor: "Sponsor", decision_maker: "Decision maker", wp_owner: "WP owner", stakeholder: "Stakeholder" },
+  pickerInProject: "In this project",
+  pickerEveryoneElse: "Everyone else",
   formPersonNew: "New person",
   formPersonEdit: "Edit person",
   formProfile: "My profile",
@@ -742,7 +751,13 @@ export default {
       due14: "Nothing due in the next 14 days.",
       blocked: "Nothing waiting or blocked.",
       recent: "No changes in the last 7 days.",
+      // ready to close
+      ready: "Nothing waits for you to close.",
     },
+    // ready to close
+    ready: "Ready to close",
+    signOff: "Sign-off",
+    // /ready to close
     reached: "Reached",
     scopeLabel: "Scope",
     scope: { assigned: "Assigned to me", all: "Mine and unassigned in my projects" },
@@ -775,6 +790,31 @@ export default {
   // dependency links
   neededBy: "Needed by",
   // /dependency links
+  // deep link
+  linkWorkpackageMissing: "This work package is not in this project any more (it may have been deleted or moved).",
+  linkMilestoneMissing: "This milestone is not in this project any more.",
+  // /deep link
+  // project filters
+  wpFilterLabel: "Filter work packages",
+  wpFilterPlaceholder: "Filter by code, title or description",
+  wpFilterClearText: "Clear text",
+  wpFilterInProgress: "In progress",
+  wpFilterCount: "{n} of {m} work packages",
+  wpFilterEmpty: "No work packages match these filters.",
+  wpFilterClear: "Clear filter",
+  wpFilterInDescription: "match in description",
+  // /project filters
+  // task panel
+  taskPanelNoDescription: "No description yet.",
+  taskPanelHasDescription: "(has description)",
+  taskPanelDocs: "Attached documents",
+  // /task panel
+  // close reason
+  closeWaitsGate: "Ready to close once gate {gate} is open.",
+  closeWaitsSignOffBy: "Ready to close: needs sign-off by {name}.",
+  closeWaitsSignOff: "Ready to close: needs sign-off by a decider.",
+  closeWaitsEditor: "Ready to close: waits for an editor to mark it done.",
+  // /close reason
   // health
   healthState: { on_hold: "On hold", late: "Late", at_risk: "At risk", stalled: "Stalled", on_track: "On track" },
   healthReason: {

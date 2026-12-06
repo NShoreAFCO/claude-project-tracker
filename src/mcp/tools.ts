@@ -290,7 +290,7 @@ export function registerTools(reg: Reg): void {
     {
       title: "Get briefing",
       description:
-        "Start here: status, active work packages, next milestone and gate, the last handover section and a context index (max 4000 characters). Give workpackage_id or wp_code to focus on one WP.",
+        "Start here: status, health, active work packages, next milestone and gate, the last handover section and a context index (max 4000 characters). Give workpackage_id or wp_code to focus on one WP.",
       inputSchema: z.object({
         project_id: z.string(),
         workpackage_id: optionalText(),
@@ -488,7 +488,7 @@ export function registerTools(reg: Reg): void {
     {
       title: "Apply changes",
       description:
-        `Up to 100 upsert_workpackage ("wp") and upsert_milestone ("ms") ops on one project, all or nothing; same fields and rules, no project_id. Human or verified WPs go to done only when the user says so. See get_guide batch.`,
+        `Up to 100 upsert_workpackage ("wp") and upsert_milestone ("ms") ops on one project, all or nothing; same fields and rules, no project_id. Human or verified WPs go to done only when the user says so. See get_guide batch. Give each new task a short description_md (get_guide structure).`,
       inputSchema: z.object({
         project_id: z.string(),
         // 1..100 ops and 128 KB are checked in the handler, so the reply names the limit (an SDK refusal would not).
@@ -1061,7 +1061,7 @@ export function registerTools(reg: Reg): void {
     {
       title: "Get portfolio summary",
       description:
-        "Portfolio overview: project counts per status and, for open projects, the ids with overdue milestones, gates awaiting a decision, blocked work packages, stale activity, missing target date or owner, schedule issues and open risks scored 15 or more.",
+        "Portfolio overview: project counts per status and, for open projects, the ids with overdue milestones, gates awaiting a decision, blocked work packages, stale activity, missing target date or owner, schedule issues and open risks scored 15 or more, and health per open project (state; reasons when not on track).",
       inputSchema: z.object({}),
       readOnly: true,
     },
@@ -1076,10 +1076,12 @@ export function registerTools(reg: Reg): void {
         "List persons (users and stakeholders) to find the id or email for owner, sponsor, decision_maker and priority_stakeholders. Phone numbers and contact notes are not included.",
       inputSchema: z.object({
         users_only: z.boolean().optional().describe("Only persons who can log in."),
+        // filter by project
+        project_id: z.string().optional().describe("Only persons this project references (owners, sponsor, decision maker, stakeholders)."),
       }),
       readOnly: true,
     },
-    async (args, tc) => (await listPersons(tc.db, { users_only: args.users_only })).map(personForAgent),
+    async (args, tc) => (await listPersons(tc.db, { users_only: args.users_only, project_id: args.project_id })).map(personForAgent),
   );
 
   reg(

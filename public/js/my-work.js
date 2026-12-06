@@ -2,8 +2,10 @@ import { h, statusChip } from "./dom.js";
 import { t, fmtDate, fmtDateTime } from "./i18n.js";
 import { lateness, lateChip } from "./lateness.js";
 import { compareCode } from "./order.js";
+import { wpHash, msHash, projectLink } from "./links.js";
+import { markCompleteDialog } from "./forms.js";
 
-export const SECTIONS = ["decisions", "overdue", "due14", "blocked", "recent"];
+export const SECTIONS = ["decisions", "ready", "overdue", "due14", "blocked", "recent"];
 
 const DAY_MS = 86400000;
 
@@ -24,10 +26,11 @@ const addDays = (ymd, days) => {
  * blocked: status "waiting" or "blocked". Rows with status "done" or "dropped" are left out. Others are left out too.
  * @param {Array<object>} wps rows of GET /api/workpackages/mine
  * @param {string} today "YYYY-MM-DD" (UTC)
+ * @param {Set<string>} [taken] ids already listed in an earlier section ("ready to close"): left out here
  * @returns {{ overdue: object[], due14: object[], blocked: object[] }}
  * overdue and due14 sorted by end_date, then project_title, then code (compareCode); blocked by project_title, code
  */
-export function splitWork(wps, today) {
+export function splitWork(wps, today, taken = new Set()) {
   const result = {
     overdue: [],
     due14: [],
@@ -36,7 +39,7 @@ export function splitWork(wps, today) {
   const lastDueDate = addDays(today, 14);
 
   for (const wp of wps ?? []) {
-    if (wp.status === "done" || wp.status === "dropped") continue;
+    if (wp.status === "done" || wp.status === "dropped" || taken.has(wp.id)) continue;
 
     const endDate = typeof wp.end_date === "string" ? wp.end_date.slice(0, 10) : null;
     if (endDate && endDate < today) {
@@ -62,25 +65,24 @@ export function splitWork(wps, today) {
   return result;
 }
 
-const projectButton = (projectId, onOpen, ...children) =>
-  h(
-    "button.mw-link",
-    {
-      type: "button",
-      on: { click: () => onOpen(projectId) },
-    },
-    children,
-  );
+// A row is a real link (hash navigation opens the project), so middle-click and "copy link" work.
+const rowLink = (href, ...children) => h("a.mw-link", { href }, children);
 
-const row = (projectId, button) =>
-  h("li.mw-row", { dataset: { project: projectId } }, button);
+const row = (projectId, link) =>
+  h("li.mw-row", { dataset: { project: projectId } }, link);
 
-const decisionRow = (gate, onOpen) =>
+/** A recent change links to the row it names, when it names one that still exists; anything else to the project. */
+const recentHref = (event) => {
+  if (event.entity === "workpackage" && event.wp_code != null) return wpHash(event.project_id, event.entity_id);
+  if (event.entity === "milestone") return msHash(event.project_id, event.entity_id);
+  return projectLink(event.project_id);
+};
+
+const decisionRow = (gate) =>
   row(
     gate.project_id,
-    projectButton(
-      gate.project_id,
-      onOpen,
+    rowLink(
+      msHash(gate.project_id, gate.milestone_id),
       h("span.mw-title", gate.title),
       h("span.mw-project", gate.project_title),
       h(
@@ -91,12 +93,11 @@ const decisionRow = (gate, onOpen) =>
     ),
   );
 
-const workPackageRow = (wp, onOpen) =>
+const workPackageRow = (wp) =>
   row(
     wp.project_id,
-    projectButton(
-      wp.project_id,
-      onOpen,
+    rowLink(
+      wpHash(wp.project_id, wp.id),
       h("span.mw-code", wp.code),
       h("span.mw-title", wp.title),
       h("span.mw-project", wp.project_title),
@@ -106,12 +107,33 @@ const workPackageRow = (wp, onOpen) =>
     ),
   );
 
-const recentRow = (event, onOpen) =>
+// ready to close: the link, and beside it (not inside it) the same "Mark complete" dialog the project view uses
+const readyRow = (wp) =>
+  h(
+    "li.mw-row.mw-ready",
+    { dataset: { project: wp.project_id } },
+    rowLink(
+      wpHash(wp.project_id, wp.id),
+      h("span.mw-code", wp.code),
+      h("span.mw-title", wp.title),
+      h("span.mw-project", wp.project_title),
+      h("span.mw-date", fmtDate(wp.end_date)),
+      lateChip(lateness(wp.end_date, wp.status)),
+      wp.verification === "sign_off" ? h("span.badge.mw-signoff", t("mw.signOff")) : null,
+    ),
+    h(
+      "button.btn.small.secondary.row-mark-done",
+      { type: "button", on: { click: () => markCompleteDialog(wp.project_id, wp) } },
+      t("markComplete"),
+    ),
+  );
+// /ready to close
+
+const recentRow = (event) =>
   row(
     event.project_id,
-    projectButton(
-      event.project_id,
-      onOpen,
+    rowLink(
+      recentHref(event),
       h("span.mw-date", fmtDateTime(event.ts)),
       h("span.mw-person", event.person_name || event.actor),
       h("span.mw-project", event.project_title),
@@ -131,12 +153,13 @@ const renderSection = (key, rows) =>
   );
 
 /**
- * @param {{ gates: object[], wps: object[], recent: object[] }} data
- * @param {{ today: string, onOpen: (projectId: string) => void }} opts
+ * @param {{ gates: object[], ready?: object[], wps: object[], recent: object[] }} data
+ * @param {{ today: string }} opts
  * @returns {HTMLElement} div.my-work with one section.mw-section per SECTIONS entry, in that order
  */
-export function myWorkSections(data, { today, onOpen }) {
-  const work = splitWork(data?.wps ?? [], today);
+export function myWorkSections(data, { today }) {
+  const ready = data?.ready ?? [];
+  const work = splitWork(data?.wps ?? [], today, new Set(ready.map((wp) => wp.id)));
 
   const decisions = [...(data?.gates ?? [])].sort(
     (a, b) =>
@@ -151,11 +174,12 @@ export function myWorkSections(data, { today, onOpen }) {
     .slice(0, 20);
 
   const rows = {
-    decisions: decisions.map((gate) => decisionRow(gate, onOpen)),
-    overdue: work.overdue.map((wp) => workPackageRow(wp, onOpen)),
-    due14: work.due14.map((wp) => workPackageRow(wp, onOpen)),
-    blocked: work.blocked.map((wp) => workPackageRow(wp, onOpen)),
-    recent: recent.map((event) => recentRow(event, onOpen)),
+    decisions: decisions.map(decisionRow),
+    ready: ready.map(readyRow),
+    overdue: work.overdue.map(workPackageRow),
+    due14: work.due14.map(workPackageRow),
+    blocked: work.blocked.map(workPackageRow),
+    recent: recent.map(recentRow),
   };
 
   return h(

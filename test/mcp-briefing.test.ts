@@ -145,6 +145,34 @@ describe("get_briefing", () => {
     expect(t.endsWith("(cut to fit 4000 characters)")).toBe(true);
   }, 60_000);
 
+  it("has one health line after the status line; none when the project has no health", async () => {
+    const late = await json("create_project", { title: "Brief health late", owner: "Owner", target_date: "2099-01-01" });
+    await json("upsert_milestone", { project_id: late.id, title: "Ancient milestone", due_date: "2000-01-01" });
+    const lines = (await text({ project_id: late.id })).split("\n");
+    expect(lines[1]).toMatch(/^active \| progress/);
+    expect(lines[2]).toMatch(/^health late: Ancient milestone overdue \d+d/);
+    expect(lines[2].length).toBeLessThanOrEqual(160);
+
+    const fine = await json("create_project", { title: "Brief health fine", owner: "Owner", target_date: "2099-01-01" });
+    expect((await text({ project_id: fine.id })).split("\n")[2]).toBe("health on track");
+
+    const idea = await json("create_project", { title: "Brief health idea", status: "idea" });
+    expect(await text({ project_id: idea.id })).not.toMatch(/^health /m);
+  });
+
+  it("keeps the health line and the cap when the briefing is cut", async () => {
+    const p = await json("create_project", { title: "Brief health cap", owner: "Owner", target_date: "2099-01-01" });
+    await json("upsert_milestone", { project_id: p.id, title: "Overdue " + "M".repeat(1500), due_date: "2000-01-01" });
+    for (let i = 0; i < 20; i++)
+      await json("upsert_workpackage", { project_id: p.id, title: `Busy ${i} ${"x".repeat(150)}`, code: `T${i}`, status: "doing" });
+    await json("append_context", { owner_kind: "project", owner_id: p.id, slug: "handover", heading: "Big", text: "h".repeat(5000) });
+    const t = await text({ project_id: p.id });
+    expect(t.length).toBeLessThanOrEqual(4000);
+    expect(t).toContain("(cut to fit 4000 characters)");
+    expect(t.split("\n")[2]).toMatch(/^health late: Overdue M{31}… overdue \d+d/);
+    expect(t).toContain("## Last handover");
+  }, 60_000);
+
   it("a viewer can read the briefing", async () => {
     const { p } = await build("Brief viewer");
     const d = (env as Env).DB;

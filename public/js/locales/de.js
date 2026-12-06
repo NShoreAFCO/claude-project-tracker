@@ -388,6 +388,21 @@ export default {
   newPerson: "Person hinzufügen",
   myProfile: "Mein Profil",
   noPeople: "Noch keine Personen.",
+  // people of one project: view filter and pickers
+  peopleProjectFilter: "Nach Projekt filtern",
+  peopleAll: "Alle Personen",
+  peopleCount: "{n} Personen",
+  peopleCountOne: "{n} Person",
+  noPeopleInProject: "Dieses Projekt nennt noch keine Personen.",
+  projectRole: {
+    owner: "Verantwortliche/r",
+    sponsor: "Auftraggeber/in",
+    decision_maker: "Entscheider/in",
+    wp_owner: "Verantwortlich für Arbeitspakete",
+    stakeholder: "Stakeholder",
+  },
+  pickerInProject: "In diesem Projekt",
+  pickerEveryoneElse: "Alle anderen",
   formPersonNew: "Neue Person",
   formPersonEdit: "Person bearbeiten",
   formProfile: "Mein Profil",
@@ -747,7 +762,13 @@ export default {
       due14: "Nichts in den nächsten 14 Tagen fällig.",
       blocked: "Nichts wartend oder blockiert.",
       recent: "Keine Änderungen in den letzten 7 Tagen.",
+      // ready to close
+      ready: "Nichts wartet auf Ihren Abschluss.",
     },
+    // ready to close
+    ready: "Bereit zum Abschluss",
+    signOff: "Abnahme",
+    // /ready to close
     reached: "Erreicht",
     scopeLabel: "Umfang",
     scope: { assigned: "Mir zugewiesen", all: "Meine und nicht zugewiesene in meinen Projekten" },
@@ -780,6 +801,31 @@ export default {
   // dependency links
   neededBy: "Benötigt von",
   // /dependency links
+  // deep link
+  linkWorkpackageMissing: "Dieses Arbeitspaket ist nicht mehr in diesem Projekt (es wurde vielleicht gelöscht oder verschoben).",
+  linkMilestoneMissing: "Dieser Meilenstein ist nicht mehr in diesem Projekt.",
+  // /deep link
+  // project filters
+  wpFilterLabel: "Arbeitspakete filtern",
+  wpFilterPlaceholder: "Nach Code, Titel oder Beschreibung filtern",
+  wpFilterClearText: "Text löschen",
+  wpFilterInProgress: "In Arbeit",
+  wpFilterCount: "{n} von {m} Arbeitspaketen",
+  wpFilterEmpty: "Keine Arbeitspakete passen zu diesen Filtern.",
+  wpFilterClear: "Filter zurücksetzen",
+  wpFilterInDescription: "Treffer in der Beschreibung",
+  // /project filters
+  // task panel
+  taskPanelNoDescription: "Noch keine Beschreibung.",
+  taskPanelHasDescription: "(mit Beschreibung)",
+  taskPanelDocs: "Angehängte Dokumente",
+  // /task panel
+  // close reason
+  closeWaitsGate: "Kann abgeschlossen werden, sobald Gate {gate} offen ist.",
+  closeWaitsSignOffBy: "Bereit zum Abschluss: braucht die Freigabe von {name}.",
+  closeWaitsSignOff: "Bereit zum Abschluss: braucht die Freigabe einer Person mit Entscheidungsrecht.",
+  closeWaitsEditor: "Bereit zum Abschluss: wartet auf jemanden mit Bearbeitungsrecht.",
+  // /close reason
   // health
   healthState: { on_hold: "Pausiert", late: "Verspätet", at_risk: "Gefährdet", stalled: "Stockt", on_track: "Im Plan" },
   healthReason: {

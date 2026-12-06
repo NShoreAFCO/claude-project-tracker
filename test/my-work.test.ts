@@ -6,6 +6,9 @@ import { t } from "../public/js/i18n.js";
 // @ts-expect-error plain browser module without types
 import { SECTIONS, myWorkSections, splitWork } from "../public/js/my-work.js";
 
+const forms = vi.hoisted(() => ({ markCompleteDialog: vi.fn() }));
+vi.mock("../public/js/forms.js", () => forms);
+
 const sectionOf = (root: FEl, key: string) =>
   root.querySelectorAll("section.mw-section").find((s) => s.dataset.section === key)!;
 
@@ -191,31 +194,30 @@ describe("splitWork", () => {
 
 describe("myWorkSections", () => {
   let doc: FDoc;
-  let onOpen: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     doc = installFakeDom();
-    onOpen = vi.fn();
   });
 
   const render = (
     data: {
       gates: Array<Record<string, unknown>>;
+      ready?: Array<Record<string, unknown>>;
       wps: Array<Record<string, unknown>>;
       recent: Array<Record<string, unknown>>;
     },
   ) => {
     const root = myWorkSections(data, {
       today: "2026-01-10",
-      onOpen,
     }) as FEl;
     doc.body.append(root);
     return root;
   };
 
-  it("renders all five sections in SECTIONS order with counts", () => {
+  it("renders all six sections in SECTIONS order with counts", () => {
     const root = render({
       gates: [gate("g")],
+      ready: [wp("r")],
       wps: [
         wp("o", { end_date: "2026-01-09" }),
         wp("d", { end_date: "2026-01-10" }),
@@ -227,6 +229,7 @@ describe("myWorkSections", () => {
 
     expect(SECTIONS).toEqual([
       "decisions",
+      "ready",
       "overdue",
       "due14",
       "blocked",
@@ -239,7 +242,7 @@ describe("myWorkSections", () => {
       sections.map(
         (section) => section.querySelector("span.mw-count")!.textContent,
       ),
-    ).toEqual(["1", "1", "1", "1", "1"]);
+    ).toEqual(["1", "1", "1", "1", "1", "1"]);
     expect(
       sections.map(
         (section) => section.querySelector("h3")!.textContent,
@@ -253,7 +256,7 @@ describe("myWorkSections", () => {
     const root = render({ gates: [], wps: [], recent: [] });
     const sections = root.querySelectorAll("section.mw-section");
 
-    expect(sections).toHaveLength(5);
+    expect(sections).toHaveLength(6);
     for (const section of sections) {
       const key = section.dataset.section;
       expect(section.querySelector("ul.mw-list")).toBeNull();
@@ -345,18 +348,73 @@ describe("myWorkSections", () => {
     expect(section.querySelector("span.mw-count")!.textContent).toBe("20");
   });
 
-  it("opens the project once when a link is clicked", () => {
+  const hrefs = (root: FEl, key: string) =>
+    sectionOf(root, key)
+      .querySelectorAll("a.mw-link")
+      .map((a) => a.getAttribute("href"));
+
+  it("links work package rows to the work package, without a click handler", () => {
     const root = render({
       gates: [],
-      wps: [wp("click", { end_date: "2026-01-10" })],
+      wps: [
+        wp("o", { end_date: "2026-01-09" }),
+        wp("d", { end_date: "2026-01-10" }),
+        wp("b 1", { status: "blocked" }),
+      ],
       recent: [],
     });
-    const button = root.querySelector("button.mw-link")!;
 
+    expect(hrefs(root, "overdue")).toEqual(["#/p/project-o?wp=o"]);
+    expect(hrefs(root, "due14")).toEqual(["#/p/project-d?wp=d"]);
+    expect(hrefs(root, "blocked")).toEqual(["#/p/project-b%201?wp=b%201"]);
+    expect(root.querySelectorAll("button")).toHaveLength(0);
+    expect(root.querySelector("a.mw-link")!.listenerCount("click")).toBe(0);
+  });
+
+  it("links a decision to its gate", () => {
+    const root = render({ gates: [gate("g")], wps: [], recent: [] });
+
+    expect(hrefs(root, "decisions")).toEqual(["#/p/project-g?ms=milestone-g"]);
+  });
+
+  it("links a recent change to its row, else to the project", () => {
+    const root = render({
+      gates: [],
+      wps: [],
+      recent: [
+        recent(5, { entity: "workpackage", entity_id: "w5" }),
+        recent(4, { entity: "workpackage", entity_id: "gone", wp_code: null }),
+        recent(3, { entity: "milestone", entity_id: "m3", wp_code: null }),
+        recent(2, { entity: "project", entity_id: "project-2", wp_code: null }),
+        recent(1, { entity: "risk", entity_id: "r1", wp_code: null }),
+      ],
+    });
+
+    expect(hrefs(root, "recent")).toEqual([
+      "#/p/project-5?wp=w5",
+      "#/p/project-4",
+      "#/p/project-3?ms=m3",
+      "#/p/project-2",
+      "#/p/project-1",
+    ]);
+  });
+
+  it("lists ready work with a link and, beside it, Mark complete; those rows leave the date sections", () => {
+    const sign = wp("r", { end_date: "2026-01-09", verification: "sign_off", progress: 100 });
+    const plain = wp("s", { status: "blocked", verification: "none", progress: 100 });
+    const root = render({ gates: [], ready: [sign, plain], wps: [sign, plain], recent: [] });
+    const section = sectionOf(root, "ready");
+
+    expect(hrefs(root, "ready")).toEqual(["#/p/project-r?wp=r", "#/p/project-s?wp=s"]);
+    expect(sectionOf(root, "overdue").querySelectorAll("li.mw-row")).toHaveLength(0);
+    expect(sectionOf(root, "blocked").querySelectorAll("li.mw-row")).toHaveLength(0);
+    expect(section.querySelectorAll("span.mw-signoff").map((b) => b.textContent)).toEqual([t("mw.signOff")]);
+    expect(section.querySelector("a.mw-link")!.querySelectorAll("button")).toHaveLength(0);
+
+    const button = section.querySelector("button.row-mark-done")!;
+    expect(button.textContent).toBe(t("markComplete"));
     dispatch(doc, button, "click");
-
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(onOpen).toHaveBeenCalledWith("project-click");
+    expect(forms.markCompleteDialog).toHaveBeenCalledWith("project-r", sign);
   });
 
   it("keeps markup-like titles as text and does not use innerHTML", () => {

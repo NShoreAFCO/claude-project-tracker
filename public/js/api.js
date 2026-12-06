@@ -52,7 +52,8 @@ export const api = {
   moveWorkpackages: (id, to_project_id, ids) =>
     request("POST", `/api/projects/${encodeURIComponent(id)}/move-workpackages`, { to_project_id, ids }),
 
-  persons: () => request("GET", "/api/persons"),
+  // filter.project_id: only the persons that project references
+  persons: (filter = {}) => request("GET", `/api/persons${q(filter)}`),
   createPerson: (body) => request("POST", "/api/persons", body),
   updatePerson: (id, body, expected_version) => request("PATCH", `/api/persons/${encodeURIComponent(id)}`, { ...body, expected_version }),
   updateMe: (body, expected_version) => request("PATCH", "/api/persons/me", { ...body, expected_version }),
@@ -92,6 +93,9 @@ export const api = {
   // my work
   myRecent: (params = {}) => request("GET", `/api/me/recent${q(params)}`),
   // /my work
+  // ready to close
+  readyWps: (params = {}) => request("GET", `/api/workpackages/ready${q(params)}`),
+  // /ready to close
   /** Raw report fetch (pdf: a Blob; md/html: text). Throws ApiError, e.g. 503 pdf_unavailable. */
   report: async (id, format) => {
     const res = await fetch(`/api/projects/${encodeURIComponent(id)}/report?format=${format}`, { credentials: "same-origin" });

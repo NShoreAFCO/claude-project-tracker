@@ -78,6 +78,15 @@ describe("deadlines groups", () => {
     expect(text).toContain("Today · ");
   });
 
+  it("the title is a link to the work package, the project cell stays a project button", async () => {
+    mocks.upcomingWps.mockResolvedValue([row("A 1", "2026-05-01")]);
+    await renderUpcoming(main as any);
+    const links = main.querySelectorAll("a.linkbtn");
+    expect(links.map((a: FEl) => [a.getAttribute("href"), a.textContent])).toEqual([["#/p/a?wp=A%201", "WP A 1"]]);
+    expect(links[0].listenerCount("click")).toBe(0);
+    expect(main.querySelectorAll("button.linkbtn").map((b: FEl) => b.textContent)).toEqual(["Project a"]);
+  });
+
   it("no rows: the empty text, no groups", async () => {
     mocks.upcomingWps.mockResolvedValue([]);
     await renderUpcoming(main as any);

@@ -259,27 +259,25 @@ export async function renderMyWork(main, state) {
     let data;
     let recentError = null;
     try {
-      const [gates, wps, recent] = await Promise.all([
+      const [gates, ready, wps, recent] = await Promise.all([
         api.openGates(withProject({ scope: "me" })),
+        api.readyWps(withProject({ assigned_only: assigned ? 1 : "" })),
         api.myWps(withProject({ assigned_only: assigned ? 1 : "" })),
         api.myRecent(withProject({ assigned_only: assigned ? 1 : "", days: 7, limit: 20 })).catch((e) => ({ error: e })),
       ]);
       recentError = Array.isArray(recent) ? null : recent?.error || new Error("recent");
-      data = { gates, wps, recent: recentError ? [] : recent };
+      data = { gates, ready, wps, recent: recentError ? [] : recent };
     } catch (error) {
       if (!droppedNow()) clear(host, h("p.mydash-error", {}, t("mydLoadFailed", { error: error?.message || String(error) })));
       return;
     }
     if (droppedNow()) return;
     const today = new Date().toISOString().slice(0, 10);
-    const sections = myWorkSections(data, {
-      today,
-      onOpen: (id) => {
-        location.hash = `#/p/${encodeURIComponent(id)}`;
-      },
-    });
+    const sections = myWorkSections(data, { today });
     if (recentError) {
-      const empty = sections.querySelectorAll("section.mw-section")[4]?.querySelector("p.empty");
+      const empty = [...sections.querySelectorAll("section.mw-section")]
+        .find((s) => s.dataset.section === "recent")
+        ?.querySelector("p.empty");
       if (empty) {
         empty.className = "mydash-error";
         empty.textContent = t("mydLoadFailed", { error: recentError?.message || String(recentError) });
