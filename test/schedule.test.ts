@@ -65,7 +65,7 @@ async function mcp(name: string, args: Record<string, unknown>) {
   return JSON.parse(line).result as { isError?: boolean; content: Array<{ text: string }> };
 }
 
-const brief = (issues: ScheduleIssue[]) => issues.map((i) => [i.code, i.entity, i.entity_id, i.related_id]);
+const brief = (issues: Array<Pick<ScheduleIssue, "entity" | "entity_id" | "related_id"> & { code: string }>) =>issues.map((i) => [i.code, i.entity, i.entity_id, i.related_id]);
 const stored = async (table: "workpackage" | "milestone", id: string): Promise<ScheduleIssue[]> => {
   const r = await db.prepare(`SELECT schedule_issues FROM ${table} WHERE id = ?`).bind(id).first<{ schedule_issues: string | null }>();
   return r?.schedule_issues ? JSON.parse(r.schedule_issues) : [];

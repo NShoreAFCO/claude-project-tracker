@@ -17,6 +17,7 @@ const structure = `# Structuring a project
 
 ## Status and details
 - blocked only for a real blocker (blocked_by wp:<id>, ms:<id> or ext:<text>; blocked_since defaults to today); waiting for a deliberate deferral (waiting_reason); dropped needs drop_reason. A todo WP whose progress rises above 0 becomes doing unless you set status in the same call.
+- done is refused while a sub-WP is open (OPEN_SUBWPS); open work below a done WP sets it to doing (PARENT_REOPENED), below a dropped one it is refused.
 - When you create a WP fill deliverable and acceptance_criteria_md and choose verification (get_guide verification). Set owner when someone other than the project owner is responsible; priority_stakeholders lists persons to keep informed.
 - create_baseline snapshots all start/end and due dates; get_project then reports baseline_start, baseline_end and slip_days (current end minus baseline end) per WP and milestone against the latest baseline.
 - Keep one HANDOFF.md per project folder (done, open points, next step).

@@ -511,6 +511,53 @@ describe("apply_changes: refusals", () => {
     await refused(done, [{ op: "wp", id: d, status: "doing" }], "PROJECT_CLOSED", 0);
   });
 
+  it("done parents: children closed first passes, the parent first is refused", async () => {
+    const pid = await project();
+    const p = await wp(pid, { code: "P", title: "Parent" });
+    const c = await wp(pid, { code: "C", title: "Child", parent_id: p });
+    const out = await refused(pid, [{ op: "wp", id: p, status: "done" }, { op: "wp", id: c, status: "done" }], "OPEN_SUBWPS", 0);
+    expect(out.message).toMatch(/^op 0: .*C "Child"/);
+    expect(out.current.open_workpackages).toEqual([{ id: c, title: "Child", status: "todo" }]);
+    const ok = await apply(pid, [{ op: "wp", id: c, status: "done" }, { op: "wp", id: p, status: "done" }]);
+    expect(ok.warnings).toBeUndefined();
+  });
+
+  it("done parents: new open work reopens them, also one an earlier op closed", async () => {
+    const pid = await project();
+    const top = await wp(pid, { code: "P", title: "Parent", status: "done" });
+    const sub = await wp(pid, { code: "S", title: "Sub", parent_id: top, status: "done" });
+    const status = async () =>
+      (await db.prepare("SELECT id, status, version FROM workpackage WHERE id IN (?, ?)").bind(top, sub).all()).results;
+    const out = await apply(pid, [{ op: "wp", code: "T", title: "Task", parent_id: sub, description_md: "d" }]);
+    expect(out.warnings).toEqual([
+      expect.objectContaining({ code: "PARENT_REOPENED", entity_id: sub, op: 0 }),
+      expect.objectContaining({ code: "PARENT_REOPENED", entity_id: top, op: 0 }),
+    ]);
+    expect(await status()).toEqual(expect.arrayContaining([expect.objectContaining({ id: top, status: "doing", version: 2 })]));
+
+    // close everything, add open work again and edit the reopened parent with the version read before the call
+    const task = out.ops[0].id;
+    await apply(pid, [{ op: "wp", id: task, status: "done" }, { op: "wp", id: sub, status: "done" }, { op: "wp", id: top, status: "done" }]);
+    const again = await apply(pid, [
+      { op: "wp", code: "U", title: "More", parent_id: sub },
+      { op: "wp", id: top, title: "Parent renamed", expected_version: 3 },
+    ]);
+    expect(again.ops[1]).toMatchObject({ id: top, version: 5 });
+    expect(await status()).toEqual(expect.arrayContaining([expect.objectContaining({ id: top, status: "doing", version: 5 })]));
+
+    const fresh = await apply(pid, [
+      { op: "wp", code: "N", title: "New parent", status: "done" },
+      { op: "wp", title: "New child", parent_id: "@N" },
+    ]);
+    expect(fresh.ops[0]).toMatchObject({ version: 2, status: "doing" });
+    await refused(
+      pid,
+      [{ op: "wp", code: "D", title: "Gone", status: "dropped", drop_reason: "no" }, { op: "wp", title: "x", parent_id: "@D" }],
+      "PARENT_DROPPED",
+      1,
+    );
+  });
+
   it("expected_version mismatch on op 5: 409 with current slimmed to op 5's fields", async () => {
     const pid = await project();
     const ids = [];

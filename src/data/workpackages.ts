@@ -1,6 +1,6 @@
 import type { Caller, PersonOut, PersonRefOut, ProjectRow, WorkpackageRow } from "../types";
 import { ConflictError, LIVE, NotFoundError, ValidationError, diffFields, eventStmt, eventStmtIfChanged, now, slugify } from "./util";
-import { activitySet, isSystem, projectActivityStmt } from "./activity";
+import { activitySet, isSystem, projectActivityStmt, touchProject } from "./activity";
 import { dependsOnInput, issuesOf, recomputeScheduleStmts, scheduleBatch, storeSchedule, snapWp, type ScheduleIssue } from "./schedule";
 import { WP_CATEGORIES, checkCategory, checkHuman } from "./categories";
 import { reachStmts } from "./milestones";
@@ -9,16 +9,22 @@ import { personOuts, personRefInput, personRefOut, resolvePersonRef } from "./pe
 import {
   CLOSED_PROJECT_STATUSES,
   VERIFICATIONS,
+  addsOpenWork,
   applyVerificationRules,
   applyWpRules,
   checkBlockedRef,
+  doneAncestors,
   isClosedProjectStatus,
   isOpenWpStatus,
+  openDescendants,
+  openSubWpsError,
   parseBlockedBy,
   projectClosedError,
   verificationNotAboveSql,
   verifierInput,
+  wpLabel,
   type BlockedRef,
+  type ParentReopened,
 } from "./rules";
 import { isAgent } from "../auth/caller";
 
@@ -65,7 +71,7 @@ export type WpOut = WorkpackageRow & {
 };
 
 /** Write result: the work package plus the schedule issues that concern it (spec F4). */
-export type WpWriteOut = WpOut & { warnings: ScheduleIssue[] };
+export type WpWriteOut = WpOut & { warnings: Array<ScheduleIssue | ParentReopened> };
 
 const STATUSES = ["todo", "doing", "blocked", "waiting", "done", "dropped"];
 export const ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -350,6 +356,64 @@ async function checkParent(db: D1Database, projectId: string, selfId: string | n
   }
 }
 
+/** Guard statement (first in the batch): fails it when work package `id` is not at `version` any more. */
+const versionGuardStmt = (db: D1Database, id: string, version: number): D1PreparedStatement =>
+  db.prepare("UPDATE workpackage SET version = NULL WHERE id = ? AND (version != ? OR deleted_at IS NOT NULL)").bind(id, version);
+const VERSION_GUARD_FAILED = /NOT NULL constraint failed: workpackage\.version/i;
+
+/**
+ * The write that sets a done ancestor of `child` back to doing: progress unchanged, verification cleared, own event.
+ * The caller guards the ancestor's version and gate lock.
+ */
+export function planReopen(
+  db: D1Database,
+  projectId: string,
+  parent: WorkpackageRow,
+  child: Pick<WorkpackageRow, "id" | "code" | "title">,
+  by: Caller,
+  ts: string,
+): { stmts: D1PreparedStatement[]; after: WorkpackageRow; warning: ParentReopened } {
+  const fields: Record<string, unknown> = { status: "doing" };
+  applyWpRules(parent, fields);
+  applyVerificationRules(parent, fields, by);
+  applyActualDates(parent, fields);
+  const next = { ...parent, ...fields } as unknown as Record<string, unknown>;
+  const diff = diffFields(parent as unknown as Record<string, unknown>, next, WRITE_COLS);
+  const changed = Object.keys(diff);
+  const act = activitySet(by, ts, true);
+  const stmts = [
+    db
+      .prepare(
+        `UPDATE workpackage SET project_id = CASE WHEN ${PROJECT_OPEN_SQL} THEN project_id ELSE NULL END, ${changed.map((f) => `${f} = ?, `).join("")}version = version + 1, updated_at = ?${act.sql} WHERE id = ? AND version = ?`,
+      )
+      .bind(projectId, ...changed.map((f) => next[f] ?? null), ts, ...act.params, parent.id, parent.version),
+    eventStmt(db, {
+      by,
+      project_id: projectId,
+      entity: "workpackage",
+      entity_id: parent.id,
+      action: "update",
+      summary: `${parent.title}: reopened because ${wpLabel(child)} below it is open`,
+      diff,
+    }),
+    ...touchProject(db, by, projectId, ts, true),
+  ];
+  const after: WorkpackageRow = {
+    ...(next as unknown as WorkpackageRow),
+    version: parent.version + 1,
+    updated_at: ts,
+    ...(isSystem(by) ? {} : { last_changed_at: ts, last_progress_at: ts }),
+  };
+  const warning: ParentReopened = {
+    code: "PARENT_REOPENED",
+    entity: "workpackage",
+    entity_id: parent.id,
+    related_id: child.id,
+    message: `${wpLabel(parent)} was done and is reopened (doing) because ${wpLabel(child)} below it is open.`,
+  };
+  return { stmts, after, warning };
+}
+
 /**
  * Create, or update when input.id names an existing work package. `owner` is a person ref (id, email,
  * name) or free text; `priority_stakeholders` replaces the stored list.
@@ -387,6 +451,11 @@ export async function upsertWorkpackage(
       throw new ValidationError(`workpackage ${existing.id} belongs to project ${existing.project_id}`);
     if (typeof expectedVersion === "number" && expectedVersion !== existing.version) throw new ConflictError("version conflict", existing);
     applyWpRules(existing, fields);
+    // Done only without open work below (the transition only: other edits of a done parent stay possible).
+    if (fields.status === "done" && existing.status !== "done") {
+      const open = openDescendants(await listWorkpackages(db, projectId), existing.id);
+      if (open.length) throw openSubWpsError(existing, open);
+    }
     applyVerificationRules(existing, fields, by);
     applyActualDates(existing, fields);
     // F5: a gate-locked WP (or sub-WP) is not started without an override (pre-check here, guard in the batch).
@@ -405,6 +474,15 @@ export async function upsertWorkpackage(
         diff.priority_stakeholders = [before, stakeholders];
         stakeStmts = stakeholderStmts(db, existing.id, existing.version, stakeholders);
       }
+    }
+    // Open work put below a done parent reopens it.
+    let reopen: Reopens = NO_REOPENS;
+    if (changed.includes("status") || changed.includes("parent_id")) {
+      const all = await listWorkpackages(db, projectId);
+      const state = next as unknown as WorkpackageRow;
+      if (addsOpenWork(existing, state, () => openDescendants(all, existing.id).length > 0))
+        reopen = await planReopens(db, projectId, all, state, by);
+      if (reopen.warnings.length && closed) throw projectClosedError(projectId, project.status);
     }
     if (!Object.keys(diff).length) {
       const { issues } = await recomputeScheduleStmts(db, projectId);
@@ -425,11 +503,14 @@ export async function upsertWorkpackage(
     // Reopening (an open status that differs from the stored one) re-checks the project in the batch.
     const reopening = changed.includes("status") && isOpenWpStatus(String(next.status));
     const projectGuard = reopening ? `project_id = CASE WHEN ${PROJECT_OPEN_SQL} THEN project_id ELSE NULL END, ` : "";
+    // With a parent to reopen, a lost version race of this row must not leave the parent reopened on its own.
+    const ownGuard = reopen.warnings.length ? [versionGuardStmt(db, existing.id, existing.version)] : [];
+    const guards = [...ownGuard, ...reopen.guards, ...gateGuard.stmts];
     const res = await projectGuarded(db, projectId, () =>
       gateGuardedBatch(
         db,
         [
-          ...gateGuard.stmts,
+          ...guards,
           ...stakeStmts,
           db
             .prepare(
@@ -453,19 +534,23 @@ export async function upsertWorkpackage(
             diff,
           }),
           ...(projectAct ? [projectAct] : []),
+          ...reopen.stmts,
           ...reachStmts(db, projectId, by),
           ...schedule.stmts,
         ],
-        gateGuard.ids,
+        [...gateGuard.ids, ...reopen.gateIds],
         by,
       ),
-    );
-    if (!res[gateGuard.stmts.length + stakeStmts.length].meta.changes) {
+    ).catch(async (e) => {
+      if (!VERSION_GUARD_FAILED.test(String((e as Error)?.message ?? e))) throw e;
+      throw new ConflictError("version conflict", await getWp(db, existing.id));
+    });
+    if (!res[guards.length + stakeStmts.length].meta.changes) {
       // The batch stored issues computed for this write; put back the ones of the stored plan.
       await storeSchedule(db, projectId);
       throw new ConflictError("version conflict", await getWp(db, existing.id));
     }
-    return { ...(await getWpOut(db, project, existing.id)), warnings: issuesOf(schedule.issues, existing.id) };
+    return { ...(await getWpOut(db, project, existing.id)), warnings: [...issuesOf(schedule.issues, existing.id), ...reopen.warnings] };
   }
 
   if (closed) throw projectClosedError(projectId, project.status);
@@ -527,6 +612,10 @@ export async function upsertWorkpackage(
     wps: [snapWp(row)],
     checkDependsOn: fields.depends_on !== undefined ? id : undefined,
   });
+  // Open work created below a done parent reopens it.
+  const reopen = addsOpenWork(null, row, () => false)
+    ? await planReopens(db, projectId, await listWorkpackages(db, projectId), row, by)
+    : NO_REOPENS;
   const cols = ["id", "project_id", ...WRITE_COLS, "version", "created_at", "updated_at", "last_progress_at", "last_changed_at"] as const;
   // project_id carries the in-batch project guard (NULL → the batch aborts → PROJECT_CLOSED / 404).
   const values = cols.map((c) => (c === "project_id" ? `CASE WHEN ${PROJECT_OPEN_SQL} THEN ? ELSE NULL END` : "?"));
@@ -537,6 +626,7 @@ export async function upsertWorkpackage(
     gateGuardedBatch(
       db,
       [
+        ...reopen.guards,
         ...gateGuard.stmts,
         db.prepare(`INSERT INTO workpackage (${cols.join(", ")}) VALUES (${values.join(", ")})`).bind(...params),
         eventStmt(db, {
@@ -553,13 +643,36 @@ export async function upsertWorkpackage(
         }),
         ...(stakeholders?.length ? stakeholderStmts(db, id, 1, stakeholders) : []),
         ...(projectAct ? [projectAct] : []),
+        ...reopen.stmts,
         ...reachStmts(db, projectId, by),
         ...schedule.stmts,
       ],
-      gateGuard.ids,
+      [...gateGuard.ids, ...reopen.gateIds],
       by,
     ),
-  );
-  return { ...(await getWpOut(db, project, id)), warnings: issuesOf(schedule.issues, id) };
+  ).catch((e) => {
+    if (!VERSION_GUARD_FAILED.test(String((e as Error)?.message ?? e))) throw e;
+    throw new ConflictError("version conflict", null);
+  });
+  return { ...(await getWpOut(db, project, id)), warnings: [...issuesOf(schedule.issues, id), ...reopen.warnings] };
+}
+
+type Reopens = { guards: D1PreparedStatement[]; gateIds: string[]; stmts: D1PreparedStatement[]; warnings: ParentReopened[] };
+const NO_REOPENS: Reopens = { guards: [], gateIds: [], stmts: [], warnings: [] };
+
+/** Statements that reopen every done ancestor of `child` (its state after the write). `all`: the project's live rows. */
+async function planReopens(db: D1Database, projectId: string, all: WorkpackageRow[], child: WorkpackageRow, by: Caller): Promise<Reopens> {
+  const out: Reopens = { guards: [], gateIds: [], stmts: [], warnings: [] };
+  const ts = now();
+  for (const parent of doneAncestors(new Map(all.map((w) => [w.id, w])), child.parent_id)) {
+    // F5: reopening goes through the same gate check as any other status write.
+    const gate = await startGuard(db, by, parent, { status: "doing" });
+    const plan = planReopen(db, projectId, parent, child, by, ts);
+    out.guards.push(versionGuardStmt(db, parent.id, parent.version), ...gate.stmts);
+    out.gateIds.push(...gate.ids);
+    out.stmts.push(...plan.stmts);
+    out.warnings.push(plan.warning);
+  }
+  return out;
 }
 export { normalise as normaliseWp };

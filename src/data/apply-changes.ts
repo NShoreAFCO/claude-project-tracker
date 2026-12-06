@@ -27,7 +27,7 @@ import {
   type Diff,
 } from "./util";
 import { activitySet, isSystem, projectActivityStmt } from "./activity";
-import { ID_RE, PROJECT_OPEN_SQL, WRITE_COLS, applyActualDates, normaliseWp, stakeholderStmts } from "./workpackages";
+import { ID_RE, PROJECT_OPEN_SQL, WRITE_COLS, applyActualDates, normaliseWp, planReopen, stakeholderStmts } from "./workpackages";
 import { MS_FIELDS, idList, normaliseMs, reachStmts } from "./milestones";
 import {
   OPENING_DECISIONS,
@@ -41,8 +41,13 @@ import {
   type GateRef,
 } from "./gates";
 import {
+  addsOpenWork,
   applyVerificationRules,
   applyWpRules,
+  doneAncestors,
+  openDescendants,
+  openSubWpsError,
+  type ParentReopened,
   isClosedProjectStatus,
   isOpenWpStatus,
   parseBlockedBy,
@@ -136,7 +141,7 @@ export type NoDescription = {
   ops: number[];
   message: string;
 };
-export type ApplyWarning = (ScheduleIssue & { op: number | null }) | NoDescription;
+export type ApplyWarning = (ScheduleIssue & { op: number | null }) | NoDescription | (ParentReopened & { op: number });
 export type ApplyResult = { ops: Obj[]; warnings?: ApplyWarning[]; warnings_more?: number };
 
 type Plan = {
@@ -246,6 +251,10 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
   for (const w of wRes.results as WorkpackageRow[]) wps.set(w.id, { ...w, stake: [] });
   for (const s of sRes.results as Array<{ workpackage_id: string; person_id: string }>) wps.get(s.workpackage_id)?.stake.push(s.person_id);
   for (const w of wps.values()) w.stake.sort();
+  // Versions as read: a row reopened by one op is guarded, and located by later ops, at the version it was read with.
+  const readVersions = new Map([...wps.values()].map((w) => [w.id, w.version]));
+  const reopenedIds = new Set<string>();
+  const reopenedWarnings: Array<ParentReopened & { op: number }> = [];
   const mss = new Map<string, Ms>();
   for (const m of mRes.results as Array<MilestoneRow & { latest: string | null }>)
     mss.set(m.id, { ...m, requires: [], unlocks: [], reached: m.reached_at !== null });
@@ -459,6 +468,24 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     for (const m of mss.values()) if (!m.deleted_at && !m.reached && qualifies(m)) m.reached = true;
   }
 
+  /** Reopens every done ancestor of `child` (its state after op `i`), on the overlay and as statements. */
+  function reopenParents(i: number, child: WorkpackageRow): { stmts: D1PreparedStatement[]; gateIds: string[] } {
+    const out = { stmts: [] as D1PreparedStatement[], gateIds: [] as string[] };
+    for (const parent of doneAncestors(wps, child.parent_id)) {
+      if (closed) throw projectClosedError(projectId, project!.status);
+      const gate = startGuardPlan(parent, { status: "doing" });
+      const plan = planReopen(db, projectId, parent, child, by, now());
+      out.stmts.push(...gate.stmts, ...plan.stmts);
+      out.gateIds.push(...gate.ids);
+      wps.set(parent.id, { ...(plan.after as Wp), stake: parent.stake });
+      if (readVersions.has(parent.id)) reopenedIds.add(parent.id);
+      reopenedWarnings.push({ op: i, ...plan.warning });
+      // An earlier op on this row acknowledged it as it was then.
+      for (const p of plans) if (p.kind === "wp" && p.id === parent.id) Object.assign(p.line, { version: plan.after.version, status: "doing" });
+    }
+    return out;
+  }
+
   function planWp(i: number, key: string | undefined, ref: string | undefined, input: Obj, opArgs: Obj, expectedVersion?: number): Plan {
     const fields: Obj = normaliseWp(input);
     if (fields.status === "done" && fields.progress === undefined) fields.progress = 100;
@@ -519,8 +546,13 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     const ts = now();
 
     if (existing) {
-      if (expectedVersion !== undefined && expectedVersion !== existing.version) throw new ConflictError("version conflict", existing);
+      const known = reopenedIds.has(existing.id) ? readVersions.get(existing.id) : existing.version;
+      if (expectedVersion !== undefined && expectedVersion !== known) throw new ConflictError("version conflict", existing);
       applyWpRules(existing, fields);
+      if (fields.status === "done" && existing.status !== "done") {
+        const open = openDescendants(wps.values(), existing.id);
+        if (open.length) throw openSubWpsError(existing, open);
+      }
       applyVerificationRules(existing, fields, by);
       applyActualDates(existing, fields);
       const gateGuard = startGuardPlan(existing, fields);
@@ -538,7 +570,8 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
       targeted.add(existing.id);
       if (key) opKeys.set(key, [...new Set([...(opKeys.get(key) ?? []), existing.id])]);
       const base: Plan = {
-        index: i, kind: "wp", key, ref, args: opArgs, id: existing.id, create: false, storedVersion: existing.version, changed: false,
+        index: i, kind: "wp", key, ref, args: opArgs, id: existing.id, create: false,
+        storedVersion: readVersions.get(existing.id) ?? existing.version, changed: false,
         stmts: [], gateIds: [], removalGuard: false, reopensOrCreates: false, dependsChanged: false, line: {},
       };
       if (!Object.keys(diff).length) return { ...base, line: ackLine(existing as unknown as Obj, opArgs, existing as unknown as Obj) };
@@ -577,8 +610,13 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
         stake: stakeholders ?? existing.stake,
       };
       wps.set(existing.id, after);
+      const adds =
+        (changed.includes("status") || changed.includes("parent_id")) &&
+        addsOpenWork(existing, after, () => openDescendants(wps.values(), existing.id).length > 0);
+      const parents = adds ? reopenParents(i, after) : { stmts: [], gateIds: [] };
       return {
-        ...base, changed: true, stmts, gateIds: gateGuard.ids, reopensOrCreates: reopening, dependsChanged: "depends_on" in diff,
+        ...base, changed: true, stmts: [...stmts, ...parents.stmts], gateIds: [...gateGuard.ids, ...parents.gateIds],
+        reopensOrCreates: reopening || parents.stmts.length > 0, dependsChanged: "depends_on" in diff,
         line: ackLine(after as unknown as Obj, opArgs, existing as unknown as Obj),
       };
     }
@@ -634,8 +672,10 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     targeted.add(id);
     createdBy.set(id, i);
     if (key) opKeys.set(key, [...new Set([...(opKeys.get(key) ?? []), id])]);
+    const parents = addsOpenWork(null, row, () => false) ? reopenParents(i, row) : { stmts: [], gateIds: [] };
     return {
-      index: i, kind: "wp", key, ref, args: opArgs, id, create: true, changed: true, stmts, gateIds: gateGuard.ids, removalGuard: false,
+      index: i, kind: "wp", key, ref, args: opArgs, id, create: true, changed: true, stmts: [...stmts, ...parents.stmts],
+      gateIds: [...gateGuard.ids, ...parents.gateIds], removalGuard: false,
       reopensOrCreates: true, dependsChanged: fields.depends_on !== undefined, line: ackLine(row as unknown as Obj, opArgs),
     };
   }
@@ -798,13 +838,12 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
   if (!written.length) schedule.stmts = [];
 
   // ---- Phase B: one batch.
-  const versionGuards = written
-    .filter((p) => !p.create)
-    .map((p) =>
-      db
-        .prepare(`UPDATE ${p.kind === "wp" ? "workpackage" : "milestone"} SET version = NULL WHERE id = ? AND (version != ? OR deleted_at IS NOT NULL)`)
-        .bind(p.id, p.storedVersion),
-    );
+  const guardVersion = (table: "workpackage" | "milestone", id: string, version: number | undefined) =>
+    db.prepare(`UPDATE ${table} SET version = NULL WHERE id = ? AND (version != ? OR deleted_at IS NOT NULL)`).bind(id, version);
+  const versionGuards = [
+    ...written.filter((p) => !p.create).map((p) => guardVersion(p.kind === "wp" ? "workpackage" : "milestone", p.id, p.storedVersion)),
+    ...[...reopenedIds].map((id) => guardVersion("workpackage", id, readVersions.get(id))),
+  ];
   const stmts = [...versionGuards, ...written.flatMap((p) => p.stmts), ...schedule.stmts];
   if (stmts.length > MAX_STMTS)
     throw toOpError(new TooLargeError(`the call builds ${stmts.length} statements, more than ${MAX_STMTS}: split the call`), null);
@@ -842,8 +881,10 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
         message: `${bare.length} new ${bare.length === 1 ? "task has" : "tasks have"} no description_md (get_guide structure).`,
       }
     : null;
-  const room = noDescription ? MAX_WARNINGS - 1 : MAX_WARNINGS;
-  const kept = noDescription ? [...warnings.slice(0, room), noDescription] : warnings.slice(0, room);
+  // Reopened parents are kept too, for the same reason.
+  const always: ApplyWarning[] = [...reopenedWarnings, ...(noDescription ? [noDescription] : [])];
+  const room = Math.max(0, MAX_WARNINGS - always.length);
+  const kept = [...warnings.slice(0, room), ...always];
   return {
     ops: plans.map((p) => ({ ...(p.ref !== undefined ? { ref: p.ref } : {}), ...p.line })),
     ...(kept.length ? { warnings: kept } : {}),

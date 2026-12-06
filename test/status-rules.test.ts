@@ -520,6 +520,8 @@ describe("derived flags and counts", () => {
     const kid = await upsertWorkpackage(db, p.id, { title: "kid", parent_id: a.id, status: "blocked", blocked_by: "ext:y" }, A);
     expect((await flags()).stalled_blocked).toBe(false);
     await upsertWorkpackage(db, p.id, { id: kid.id, status: "done" }, A);
+    // the open sub-WP reopened its done parent, which is closed again
+    await upsertWorkpackage(db, p.id, { id: a.id, status: "done" }, A);
     expect(await flags()).toEqual({ closure_due: true, stalled_blocked: false });
     const res = await updateProject(db, p.id, { status: "done", ...CLOSURE }, A);
     expect(res.closure_due).toBe(false);

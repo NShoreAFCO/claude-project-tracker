@@ -191,6 +191,85 @@ export function applyWpRules(before: WpRuleState | null, fields: Record<string, 
   }
 }
 
+// ---- done parents: a done work package has no open work below it
+
+type TreeRow = Pick<WorkpackageRow, "id" | "parent_id" | "status" | "title" | "code" | "sort"> & { deleted_at?: string | null };
+
+/** A done ancestor that a write set back to doing, reported next to the schedule issues. */
+export type ParentReopened = {
+  code: "PARENT_REOPENED";
+  entity: "workpackage";
+  entity_id: string;
+  related_id: string;
+  message: string;
+};
+
+/** A work package as a message names it: code and title. */
+export const wpLabel = (w: Pick<WorkpackageRow, "code" | "title">): string => (w.code ? `${w.code} "${w.title}"` : `"${w.title}"`);
+
+/** Open work packages below `id`, at any depth (trash left out), in list order. */
+export function openDescendants<T extends TreeRow>(wps: Iterable<T>, id: string): T[] {
+  const kids = new Map<string, T[]>();
+  for (const w of wps) if (w.parent_id && !w.deleted_at) kids.set(w.parent_id, [...(kids.get(w.parent_id) ?? []), w]);
+  const open: T[] = [];
+  const seen = new Set<string>([id]);
+  const stack = [id];
+  while (stack.length) {
+    for (const c of kids.get(stack.pop()!) ?? []) {
+      if (seen.has(c.id)) continue;
+      seen.add(c.id);
+      stack.push(c.id);
+      if (isOpenWpStatus(c.status)) open.push(c);
+    }
+  }
+  return open.sort((a, b) => a.sort - b.sort || a.title.localeCompare(b.title));
+}
+
+/** 409 for marking `wp` done while work below it is open. */
+export function openSubWpsError(wp: Pick<WorkpackageRow, "code" | "title">, open: TreeRow[]): TransitionError {
+  const names = open.slice(0, 5).map(wpLabel).join(", ") + (open.length > 5 ? ` and ${open.length - 5} more` : "");
+  return new TransitionError(
+    `work package ${wpLabel(wp)} has ${open.length} open sub-work package${open.length === 1 ? "" : "s"}: ${names}; mark them done or dropped first`,
+    { code: "OPEN_SUBWPS", open_workpackages: open.map(({ id, title, status }) => ({ id, title, status })) },
+  );
+}
+
+/**
+ * Whether a write puts open work somewhere new: a created or reopened open work package, or a move of one that is
+ * open or has open work below it. `before` is null on create.
+ */
+export function addsOpenWork(
+  before: Pick<WorkpackageRow, "status" | "parent_id"> | null,
+  next: { status: string; parent_id: string | null },
+  openBelow: () => boolean,
+): boolean {
+  const open = isOpenWpStatus(next.status);
+  if (!before) return open;
+  if (next.parent_id !== before.parent_id) return open || openBelow();
+  return open && !isOpenWpStatus(before.status);
+}
+
+/**
+ * The done ancestors, nearest first, that open work below `parentId` reopens. A dropped ancestor takes no open work:
+ * 409 PARENT_DROPPED.
+ */
+export function doneAncestors<T extends TreeRow>(byId: Map<string, T>, parentId: string | null): T[] {
+  const done: T[] = [];
+  let cur = parentId;
+  for (let depth = 0; cur && depth < 100; depth++) {
+    const a = byId.get(cur);
+    if (!a || a.deleted_at) break;
+    if (a.status === "dropped")
+      throw new TransitionError(
+        `work package ${wpLabel(a)} is dropped: no open work can be put below it; reopen it first or choose another parent`,
+        { code: "PARENT_DROPPED" },
+      );
+    if (a.status === "done") done.push(a);
+    cur = a.parent_id;
+  }
+  return done;
+}
+
 // ---- verification (spec F2)
 
 /** How a WP's completion is verified; `none` = no verification needed. */
