@@ -797,6 +797,7 @@ export default {
   doneCount: "{n} erledigt",
   doneShow: "Anzeigen",
   doneHide: "Ausblenden",
+  doneOpenWork: "Erledigt, aber mit offener Arbeit",
   moveWorkpackage: "Verschieben",
   // /dialog layout
   // dependency links

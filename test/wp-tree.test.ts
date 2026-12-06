@@ -50,6 +50,42 @@ function build(open: Set<string>, rerender: () => void) {
   return dom.h("ul.tree.tw-tree", level(data, 1));
 }
 
+describe("a done work package with open work below it", () => {
+  const done = (grandchild: string, top = "done") => ({
+    id: "t",
+    status: top,
+    children: [{ id: "c", status: "done", children: [{ id: "g", status: grandchild }] }],
+  });
+
+  it("is not foldable by the done toggle while any descendant is open", () => {
+    for (const s of ["todo", "doing", "blocked", "waiting"]) {
+      expect(tree.hasOpenDescendant(done(s))).toBe(true);
+      expect(tree.hasFoldableSubs(done(s))).toBe(false);
+    }
+    expect(tree.hasFoldableSubs(done("done"))).toBe(true);
+    expect(tree.hasFoldableSubs(done("dropped"))).toBe(true);
+    expect(tree.doneSubCount([done("doing"), done("done")])).toBe(1);
+    // a dropped one stays foldable
+    expect(tree.hasFoldableSubs(done("todo", "dropped"))).toBe(true);
+  });
+
+  it("shows a hint next to the status, only then", () => {
+    const hint = tree.openWorkHint(done("doing"));
+    expect(hint.textContent).toBe("Done, but has open work");
+    const row = tree.wpRow({ depth: 1, fold: { leaf: false }, status: ["done", hint] });
+    expect(row.querySelector(".tw-st")!.querySelector(".tw-open-work")).not.toBeNull();
+    expect(tree.openWorkHint(done("done"))).toBeNull();
+    expect(tree.openWorkHint(done("doing", "doing"))).toBeNull();
+  });
+
+  it("is revealed by a link without showing the hidden sub-work packages of others", () => {
+    const fold = { open: new Set<string>(), doneOpen: false, issuesOnly: false };
+    tree.revealFold([done("doing")], "g", fold);
+    expect([...fold.open]).toEqual(["t", "c"]);
+    expect(fold.doneOpen).toBe(false);
+  });
+});
+
 describe("tier language", () => {
   it("maps depth to tier 1, 2, 3+", () => {
     expect([1, 2, 3, 4, 7].map(tree.tierOf)).toEqual([1, 2, 3, 3, 3]);

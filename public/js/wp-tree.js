@@ -80,9 +80,25 @@ export function canMarkDone(w) {
   return Number(leaf ? w.progress : w.effective_progress) >= 100;
 }
 
-/** True for a top-level work package whose sub-work packages the done toggle can hide (finished, has children). */
+/** True when a work package at any depth below this one is not done or dropped. */
+export function hasOpenDescendant(w) {
+  return !!w.children?.some((c) => !isDoneWp(c) || hasOpenDescendant(c));
+}
+
+/** True for a work package marked done that still has open work below it. */
+export const isDoneWithOpenWork = (w) => w.status === "done" && hasOpenDescendant(w);
+
+/** The hint next to the status of such a work package; null otherwise. */
+export function openWorkHint(w) {
+  return isDoneWithOpenWork(w) ? h("span.tw-open-work", t("doneOpenWork")) : null;
+}
+
+/**
+ * True for a top-level work package whose sub-work packages the done toggle can hide (finished, has children). A done
+ * one with open work below it stays an ordinary parent.
+ */
 export function hasFoldableSubs(w) {
-  return isDoneWp(w) && !!w.children?.length;
+  return isDoneWp(w) && !!w.children?.length && !isDoneWithOpenWork(w);
 }
 
 /** Number of top-level work packages the done toggle acts on. */
@@ -243,7 +259,7 @@ export function revealFold(tree, id, fold, shown = null) {
   if (!path.length) return;
   for (const a of path.slice(0, -1)) fold.open.add(a);
   const top = tree.find((w) => w.id === path[0]);
-  if (top && path.length > 1 && isDoneWp(top)) fold.doneOpen = true;
+  if (top && path.length > 1 && hasFoldableSubs(top)) fold.doneOpen = true;
   if (fold.issuesOnly && shown && !shown.has(id)) fold.issuesOnly = false;
 }
 

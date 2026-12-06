@@ -2332,6 +2332,17 @@ details.cat-empty[open] > summary.cat-head::before {
 }
 .tw-st {
   grid-column: st;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+/* a done work package that still has open work below it */
+.tw-open-work {
+  max-width: 12em;
+  border-left: 4px solid var(--status-hold);
+  padding-left: 4px;
+  font-size: 12px;
+  color: var(--color-text);
+  text-align: left;
 }
 .tw-dt {
   grid-column: dt;
