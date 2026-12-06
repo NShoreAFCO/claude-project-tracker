@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.8.1 — 2026-12-06 (dependency security update)
+
+Security update of dependencies and CI actions. No code, schema or MCP changes. No migration. `npm audit` reports 0 vulnerabilities (was 7: 1 critical, 4 high, 2 moderate).
+
+- `wrangler` 4.157.0 → 4.171.0, `@cloudflare/vitest-plugin` 1.5.1 → 1.10.3, `@cloudflare/workers-types` 5.20261103.1 → 5.20261203.1. Fixes the `ws` advisory (memory exhaustion via pong responses) that came in through `miniflare`. These are development and deploy tools; the deployed Worker is not affected.
+- New `overrides` in `package.json` set minimum versions for packages that come in through `agents` → `@modelcontextprotocol/sdk` / `client`: `hono` ^4.13.16 (now 4.13.23), `@hono/node-server` ^2.1.6 (now 2.1.11), `cross-spawn` ^7.1.1 (now 7.1.2, the critical Windows command-injection advisories). `ws` ^8.22.3 keeps the `miniflare` fix in place. The Worker does not import `hono` or `cross-spawn` itself.
+- `allowScripts` approves `workerd@1.20261201.1` instead of `1.20261103.1`.
+- CI: `actions/checkout` v4 → v7 and `actions/setup-node` v4 → v7, which run on Node 24 (GitHub deprecated the Node 20 action runtime). The project already built and tested on Node 24; only the actions' own runtime changes.
+
+Upgrade: `git fetch upstream && git merge upstream/main`, then `npm install`, `npm test`, `npm run check`, `npm run deploy`. No migration.
+
 ## v0.8.0 — 2026-12-06 (navigation, task detail, MCP follow-ups)
 
 No migration. Deploy only. MCP results changed (no tool added or removed): project health in `get_portfolio_summary` and a health line in `get_briefing`; `list_persons` takes `project_id`; the `get_guide` topic `structure` asks for a short `description_md` on new tasks; `apply_changes` returns a `NO_DESCRIPTION` warning for new tasks without one (never a refusal; it is always kept when the schedule warnings reach the cap of 50). Result sizes stay within the planned growth; the largest change is +388 characters in the `structure` guide topic.
