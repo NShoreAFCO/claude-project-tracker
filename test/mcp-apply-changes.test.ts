@@ -230,6 +230,18 @@ describe("apply_changes: new task without description", () => {
     expect(out.warnings).toBeUndefined();
   });
 
+  it("keeps the entry when the schedule warnings alone reach the cap", async () => {
+    const pid = await project();
+    const ops: Op[] = [{ op: "wp", code: "P", title: "Parent", start_date: "2026-05-01", end_date: "2026-05-10" }];
+    for (let i = 0; i < 60; i++) ops.push({ op: "wp", code: `C${i}`, title: `Child ${i}`, parent_id: "@P", start_date: "2026-06-01", end_date: "2026-06-05" });
+    const out = await apply(pid, ops);
+    expect(out.warnings).toHaveLength(50);
+    expect(out.warnings[49]).toMatchObject({ code: "NO_DESCRIPTION", ops: expect.any(Array) });
+    expect(out.warnings[49].ops).toHaveLength(60);
+    expect(out.warnings.slice(0, 49).every((w: any) => w.code !== "NO_DESCRIPTION")).toBe(true);
+    expect(out.warnings_more).toBeGreaterThan(0);
+  });
+
   it("updates never warn", async () => {
     const pid = await project();
     const id = await wp(pid, { code: "A", title: "A", description_md: "Old text" });
