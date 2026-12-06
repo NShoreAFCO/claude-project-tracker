@@ -7,11 +7,11 @@ export const LOGOUT_HREF = "/cdn-cgi/access/logout";
 export const showLogout = (hostname) => hostname !== "localhost" && hostname !== "127.0.0.1";
 
 /**
- * Entries from the top: dashboard, my work, a categories group, the other views, then logout.
+ * Entries from the top: dashboard, my work, a categories group, the other views, then logout and the app version.
  * `labelKey` is a locale key; category entries carry the config key in `category`. The dashboard entry carries
  * `category: ""`: it clears the category filter (its plain `#/` link would keep it, since an empty query keeps the filter).
  */
-export function sidebarModel({ view, categories, filterCategory, inboxCount, hostname }) {
+export function sidebarModel({ view, categories, filterCategory, inboxCount, hostname, version }) {
   const home = view === "grid" && !filterCategory;
   const entry = (id, href, labelKey, current, extra) => ({ id, href, labelKey, current, ...extra });
   return {
@@ -30,6 +30,7 @@ export function sidebarModel({ view, categories, filterCategory, inboxCount, hos
       entry("inbox", "#/inbox", "navInbox", view === "inbox", { count: inboxCount || 0 }),
     ],
     logout: showLogout(hostname) ? { href: LOGOUT_HREF, labelKey: "navLogout" } : null,
+    version: version || null,
   };
 }
 
@@ -60,6 +61,7 @@ export function renderSidebar(nav, model, { h, clear, t, catLabel, onCategory })
     h("hr.nav-rule"),
     ...model.views.map((e) => link(e, t(e.labelKey), count(e.count))),
     model.logout ? h("a.nav-logout", { href: model.logout.href }, t(model.logout.labelKey)) : null,
+    model.version ? h("p.nav-version", t("navVersion", { version: model.version })) : null,
   );
 }
 

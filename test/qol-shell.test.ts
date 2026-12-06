@@ -132,6 +132,19 @@ describe("shell render", () => {
     expect(nav.querySelector(".nav-logout")).toBeNull();
   });
 
+  it("shows the app version after logout, also on localhost, and nothing without one", () => {
+    deps.t = (k: string, v?: Record<string, string>) => (v ? `${k}:${v.version}` : k);
+    expect(render({ version: "0.8.1" }).version).toBe("0.8.1");
+    const kids = Array.from(nav.children as ArrayLike<any>);
+    expect(kids.at(-2).className).toBe("nav-logout");
+    expect(kids.at(-1).className).toBe("nav-version");
+    expect(kids.at(-1).textContent).toBe("navVersion:0.8.1");
+    render({ version: "0.8.1", hostname: "localhost" });
+    expect(nav.querySelector(".nav-version")?.textContent).toBe("navVersion:0.8.1");
+    expect(render().version).toBeNull();
+    expect(nav.querySelector(".nav-version")).toBeNull();
+  });
+
   it("logo click resets the filter, forgets the saved one, closes dialogs and the drawer, and re-routes at home", () => {
     const dialog = doc.createElement("dialog");
     dialog.setAttribute("open", "");

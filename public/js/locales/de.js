@@ -689,6 +689,7 @@ export default {
   navDashboard: "Übersicht",
   navCategories: "Kategorien",
   navLogout: "Abmelden",
+  navVersion: "Tracker-Version: {version}",
   navMenu: "Menü",
   // /qol:t06
   // qol:t10
