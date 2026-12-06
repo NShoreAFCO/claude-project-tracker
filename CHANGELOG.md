@@ -1,10 +1,17 @@
 # Changelog
 
-## Unreleased
+## v0.8.0 — 2026-12-06 (navigation, task detail, MCP follow-ups)
 
-No breaking change. No migration. MCP keeps its tool and output shapes.
+No migration. Deploy only. MCP results changed (no tool added or removed): project health in `get_portfolio_summary` and a health line in `get_briefing`; `list_persons` takes `project_id`; the `get_guide` topic `structure` asks for a short `description_md` on new tasks; `apply_changes` returns a `NO_DESCRIPTION` warning for new tasks without one (never a refusal; it is always kept when the schedule warnings reach the cap of 50). Result sizes stay within the planned growth; the largest change is +388 characters in the `structure` guide topic.
 
 ### Added
+- Links from My work, Deadlines and search open the project at the work package: the row unfolds, scrolls into view and is highlighted. Deep links look like `#/p/<project id>?wp=<work package id>` (a unique code typed by hand works too).
+- Project view: an "In progress" filter and a free-text filter for the work package tree.
+- Task detail opens in a pop-out panel from the task name, with its description and documents; the overview keeps the title only.
+- A finished item that you cannot mark done says who can ("Waits for … to mark it done"), and a lock inherited from a gate names the gate.
+- My work: a "Ready to close" section with the finished work packages you may close now, and a Mark complete button on each.
+- People: a filter by project in the People view, and person pickers that group the project's people first.
+- New REST routes: `GET /api/workpackages/ready` (optional `assigned_only`, `project_id`); `GET /api/persons` takes `project_id`; `GET /api/portfolio/summary` carries a `health` field per project.
 - `docs/ai/ORCHESTRATED-RUNS.md`: how a run of an orchestrator such as NestOr keeps the tracker current. A `Tracker:` line per brief, a closing step ready to paste under `## Closing steps` in the project's `orchestration/rules.md` (`get_project`, at most one `apply_changes`, then one `log_progress` last, since a progress log on a done work package is refused), a mid-tier model for the step, and the allow rules for the three tools. Linked from `docs/INSTALL.md` and `docs/ai/PROJECT-STRUCTURE.md`.
 - `get_guide context` gains one line that points to it.
 
