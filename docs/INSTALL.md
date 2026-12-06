@@ -341,6 +341,8 @@ When the package receives improvements, follow `docs/UPDATING.md`. In short: fet
 | Sign-in code never arrives | Not an allowed address (on purpose no error is shown), or in spam. See step 13. |
 | claude.ai connector shows an error after "Connect" | Remove the connector and add it again. Make sure the URL ends with `/mcp`. |
 | Claude says the tracker tools failed with an auth error | Disconnect and reconnect the connector (claude.ai) or `/mcp` → re-authenticate (Claude Code). |
+| Claude logged out of the tracker | A login lasts as long as it is used and ends after 30 days without use. Reconnect. |
+| "Sign-in invalid or expired: … did not originate from this browser session" | Two logins overlapped (an old login tab, or two sessions at once). Close the other login tabs and start the login again in one tab. |
 | Hook test shows 302 or 401 | The service token was rejected. Run `npm run setup` again (it checks the token and the policy), then `npm run hook:install`. |
 | "Someone else changed it" (409) in the dashboard | Two people edited the same thing. The dialog shows the newer version; reload and redo your change. |
 | `npm install` fails | Node is older than 20 (`node --version`), or a company proxy blocks downloads. |
