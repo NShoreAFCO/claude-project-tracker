@@ -1,8 +1,9 @@
 import type { Caller, EventOut, EventRow, ScoreRow, TokenCostRow, WorkpackageRow } from "../types";
 import { reachStmts } from "./milestones";
 import { gateGuardStmt, gateGuardedBatch, gateLockedError, lockingGates } from "./gates";
-import { LIVE, NotFoundError, ValidationError, eventStmt, newId, now, type Diff } from "./util";
+import { ConflictError, LIVE, NotFoundError, ValidationError, eventStmt, newId, now, type Diff } from "./util";
 import { activitySet } from "./activity";
+import { VERSION_GUARD_FAILED, listWorkpackages, movedRow, planParentRule, versionGuardStmt } from "./workpackages";
 import {
   TransitionError,
   parentProgressError,
@@ -367,8 +368,21 @@ export async function logProgress(
   );
   const reach = Object.keys(diff).length ? reachStmts(db, input.project_id, by) : [];
   const progressGuard = plog && progress !== null ? [progressGuardStmt(db, plog.id)] : [];
-  const guards = [...doneGuard, ...gateGuard.stmts, ...progressGuard, ...verifyGuard];
-  const batch = [...guards, ...stmts, ...reach];
+  // Parent rule: the todo/doing parents above a work package that started (or whose status changed) follow it.
+  const nextProgress = plog && !wasDone && progress !== null ? progress : (plog?.progress ?? 0);
+  const rule =
+    plog?.parent_id && (nextStatus !== plog.status || nextProgress !== plog.progress)
+      ? await planParentRule(
+          db,
+          input.project_id,
+          (await listWorkpackages(db, input.project_id)).map((w) => (w.id === plog.id ? { ...w, status: nextStatus!, progress: nextProgress } : w)),
+          [plog.parent_id],
+          by,
+        )
+      : null;
+  const ruleGuards = rule?.read.length ? [versionGuardStmt(db, plog!.id, plog!.version), ...rule.guards] : [];
+  const guards = [...doneGuard, ...gateGuard.stmts, ...progressGuard, ...verifyGuard, ...ruleGuards];
+  const batch = [...guards, ...stmts, ...(rule?.stmts ?? []), ...reach];
   if (beforeProgressWrite) await beforeProgressWrite();
   let res: D1Result[];
   try {
@@ -377,6 +391,8 @@ export async function logProgress(
     if (plog && DONE_GUARD_FAILED.test(String((e as Error)?.message ?? e)))
       throw (progress !== null && (await progressRefusal(db, plog))) || wpDoneError(plog.id, by);
     if (e instanceof TransitionError && e.current?.code === "GATE_LOCKED") throw lockedLogError(e);
+    if (plog && rule && VERSION_GUARD_FAILED.test(String((e as Error)?.message ?? e)))
+      throw new ConflictError("version conflict", (await movedRow(db, [plog, ...rule.read])) ?? plog);
     throw e;
   }
   const eventId = Number(res[guards.length + stmts.length - 1].meta.last_row_id);

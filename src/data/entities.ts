@@ -8,7 +8,7 @@
  * deleted on its own earlier stays in the trash. Purge (admin only, after `policy.retention_days`) removes
  * the rows for good. Branches mirror git and stay hard-deleted (with the docs they own).
  */
-import type { Caller } from "../types";
+import type { Caller, WorkpackageRow } from "../types";
 import { POLICY } from "../policy";
 import { isAgent } from "../auth/caller";
 import { requireAction } from "../auth/permissions";
@@ -17,7 +17,8 @@ import { agentGateRemovalError, gateClosedSql, gatesEnforced } from "./gates";
 import { REDACTED_FIELDS } from "./persons";
 import { OPEN_WP_STATUSES, TransitionError, isClosedProjectStatus, projectClosedError } from "./rules";
 import { recomputeScheduleStmts, scheduleBatch, storeSchedule } from "./schedule";
-import { NotFoundError, ValidationError, eventStmt, eventStmtIfChanged, eventStmtWhere, now, type Diff } from "./util";
+import { ConflictError, NotFoundError, ValidationError, eventStmt, eventStmtIfChanged, eventStmtWhere, now, type Diff } from "./util";
+import { VERSION_GUARD_FAILED, movedRow, planParentRule, type ParentRule } from "./workpackages";
 
 export type EntityKind = "project" | "workpackage" | "branch" | "milestone" | "context_doc" | "person" | "risk";
 export const ENTITY_KINDS: readonly EntityKind[] = ["project", "workpackage", "branch", "milestone", "context_doc", "person", "risk"];
@@ -284,6 +285,11 @@ export async function deleteEntity(
       );
   // Removing a required WP can complete a milestone.
   if (kind === "workpackage") stmts.push(...reachStmts(db, projectId!, by));
+  // Parent rule: the todo/doing parents above it follow the sub-work packages that stay.
+  const rule =
+    kind === "workpackage" && row.parent_id ? await wpParentRule(db, projectId!, [id, ...children.workpackages], true, String(row.parent_id), by) : null;
+  if (rule) stmts.unshift(...rule.guards);
+  if (rule) stmts.push(...rule.stmts);
   // The schedule of the remaining plan is stored in the same batch (spec F4); never refused by strict mode.
   const scheduled = kind === "workpackage" || kind === "milestone";
   if (scheduled)
@@ -296,12 +302,35 @@ export async function deleteEntity(
         })
       ).stmts,
     );
-  const res = await scheduleBatch(db, stmts);
-  if (!res[0].meta.changes) {
+  const res = await ruleBatch(db, stmts, rule);
+  if (!res[rule?.guards.length ?? 0].meta.changes) {
     if (scheduled) await storeSchedule(db, projectId!);
     throw new NotFoundError(`${kind} ${id} not found`);
   }
   return { deleted: id, children: total(children) };
+}
+
+/**
+ * The parent rule after WPs `ids` go to the trash (`trashed`) or come back: the project's rows in that state, from the
+ * parent `parentId` up.
+ */
+async function wpParentRule(db: D1Database, projectId: string, ids: string[], trashed: boolean, parentId: string, by: Caller): Promise<ParentRule> {
+  const { results } = await db.prepare("SELECT * FROM workpackage WHERE project_id = ?").bind(projectId).all<WorkpackageRow>();
+  const set = new Set(ids);
+  const state = results
+    .map((w) => (set.has(w.id) ? { ...w, deleted_at: trashed ? "trash" : null } : w))
+    .filter((w) => !w.deleted_at || set.has(w.id));
+  return planParentRule(db, projectId, state, [parentId], by);
+}
+
+/** scheduleBatch; a failed version guard of the parent rule becomes 409 with the parent that changed meanwhile. */
+async function ruleBatch(db: D1Database, stmts: D1PreparedStatement[], rule: ParentRule | null): Promise<D1Result[]> {
+  try {
+    return await scheduleBatch(db, stmts);
+  } catch (e) {
+    if (!rule || !VERSION_GUARD_FAILED.test(String((e as Error)?.message ?? e))) throw e;
+    throw new ConflictError("version conflict", await movedRow(db, rule.read));
+  }
 }
 
 const parentDeleted = (message: string) => new TransitionError(message, { code: "PARENT_DELETED" });
@@ -402,6 +431,11 @@ export async function restoreEntity(
       );
   const scheduled = kind === "project" || kind === "workpackage" || kind === "milestone";
   if (scheduled) stmts.push(...reachStmts(db, projectId!, by));
+  // Parent rule: the todo/doing parents above it follow the restored sub-work packages too.
+  const rule =
+    kind === "workpackage" && row.parent_id ? await wpParentRule(db, projectId!, [id, ...children.workpackages], false, String(row.parent_id), by) : null;
+  if (rule) stmts.unshift(...rule.guards);
+  if (rule) stmts.push(...rule.stmts);
   // Restored entities bring their schedule issues back, stored in the same batch (spec F4).
   if (scheduled)
     stmts.push(
@@ -415,12 +449,12 @@ export async function restoreEntity(
     );
   let res: D1Result[];
   try {
-    res = await scheduleBatch(db, stmts);
+    res = await ruleBatch(db, stmts, rule);
   } catch (e) {
     if (slug && /UNIQUE/i.test(String((e as Error)?.message))) throw slugTaken(slug);
     throw e;
   }
-  if (!res[0].meta.changes) {
+  if (!res[rule?.guards.length ?? 0].meta.changes) {
     if (scheduled) await storeSchedule(db, projectId!);
     throw new NotFoundError(`${kind} ${id} is not in the trash`);
   }

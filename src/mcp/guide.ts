@@ -6,7 +6,7 @@ export const GUIDE_MAX = 3000;
 
 const structure = `# Structuring a project
 - WP1 Project management and WP2 Research always exist and are never gated. Add content WPs (WP3 to WP5) only as needed, usually two or three, no placeholders.
-- Each content WP holds x.1 Planning, x.2 Review, then x.3, x.4 ... objective sub-WPs. Tasks T01..Tnn are numbered across the project and always sit under a sub-WP, never under a top-level WP.
+- Each content WP holds x.1 Planning, x.2 Review, then x.3, x.4 ... objective sub-WPs. Tasks T01..Tnn are numbered across the project and always sit under a sub-WP.
 - Always fill \`code\` (max 12 characters: letters, digits, dot, hyphen): WP3, WP3.2, T07. parent_id must match the code (WP3.2 under WP3, never under WP4).
 - Create the whole planned structure with the project: WPs, sub-WPs, tasks, milestones, gates with requires/unlocks. Use apply_changes (get_guide batch).
 - A new project: owner defaults to you; fill sponsor and decision_maker when known; fill objectives_md, scope_in_md, scope_out_md and success_criteria_md only when the user stated them (ask, do not invent). Status active needs an owner: without owner and status it starts as idea with a warning.
@@ -18,7 +18,7 @@ const structure = `# Structuring a project
 ## Status and details
 - blocked only for a real blocker (blocked_by wp:<id>, ms:<id> or ext:<text>; blocked_since defaults to today); waiting for a deliberate deferral (waiting_reason); dropped needs drop_reason. A todo WP whose progress rises above 0 becomes doing unless the call sets status.
 - A WP with sub-WPs has calculated progress: set none on it (PARENT_PROGRESS) or on a dropped WP (WP_DROPPED). done is refused while a sub-WP is open (OPEN_SUBWPS); dropped drops the open ones too.
-- Reactivating a done or dropped WP sets closed parents to doing (PARENT_REOPENED), an unstarted gate-locked one to todo (PARENT_GATE_LOCKED: still locked, tell the user). So does open work below a done WP; below a dropped one it is refused.
+- A todo/doing parent follows its sub-WPs: doing while one is started (doing, done, progress), else todo (setting the other: PARENT_STATUS). Open work reactivated or put below reopens closed parents so (PARENT_REOPENED); under a dropped one it is refused. Gate locks stay.
 - When you create a WP fill deliverable and acceptance_criteria_md and choose verification (get_guide verification). Set owner when it is not the project owner; priority_stakeholders lists persons to keep informed.
 - create_baseline snapshots all start/end and due dates; get_project reports baseline_start, baseline_end and slip_days (end minus baseline end) against the latest one.
 - Keep one HANDOFF.md per project folder (done, open points, next step).

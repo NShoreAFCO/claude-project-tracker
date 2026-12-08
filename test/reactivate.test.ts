@@ -44,8 +44,9 @@ describe("reactivating goes up, never down", () => {
     await set(pid, top, drop);
     const out = await set(pid, a, { status: "todo" });
     expect(out.warnings.filter((w) => w.code === "PARENT_REOPENED").map((w) => w.entity_id)).toEqual([sub, top]);
-    expect(out.warnings[0].message).toMatch(/was dropped and is reopened \(doing\)/);
-    expect(await statuses(top, sub, a, b)).toEqual(["doing", "doing", "todo", "dropped"]);
+    // Reopened by the parent rule: nothing below them is started, so todo.
+    expect(out.warnings[0].message).toMatch(/was dropped and is reopened \(todo\)/);
+    expect(await statuses(top, sub, a, b)).toEqual(["todo", "todo", "todo", "dropped"]);
     // kept, as when a person un-drops by hand
     expect((await row(top)).drop_reason).toBe("cancelled");
   });
@@ -85,7 +86,7 @@ describe("reactivating goes up, never down", () => {
     const f = await chain("dropped", "dropped", "dropped");
     const out = await applyChanges(db, f.pid, [{ op: "wp", id: f.a, status: "todo" }], A);
     expect(out.warnings!.filter((w) => w.code === "PARENT_REOPENED")).toHaveLength(2);
-    expect(await statuses(f.top, f.sub, f.a, f.b)).toEqual(["doing", "doing", "todo", "dropped"]);
+    expect(await statuses(f.top, f.sub, f.a, f.b)).toEqual(["todo", "todo", "todo", "dropped"]);
   });
 
   it("is refused in a closed project when a parent would reopen", async () => {

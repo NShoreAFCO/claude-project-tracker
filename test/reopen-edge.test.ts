@@ -48,8 +48,8 @@ describe("reopening inside a batch", () => {
       A,
     );
     const after = await row(parent);
-    expect([after.title, after.status, after.version]).toEqual(["Renamed", "doing", before + 2]);
-    expect(out.ops[0]).toMatchObject({ status: "doing", version: before + 2 });
+    expect([after.title, after.status, after.version]).toEqual(["Renamed", "todo", before + 2]);
+    expect(out.ops[0]).toMatchObject({ status: "todo", version: before + 2 });
   });
 
   it("reopens once for two children", async () => {
@@ -72,7 +72,8 @@ describe("reopening inside a batch", () => {
       [0, first],
       [1, second],
     ]);
-    expect([(await row(first)).status, (await row(second)).status]).toEqual(["doing", "doing"]);
+    // The reopened child keeps progress 100 (started): first doing; the moved one is unstarted: second todo.
+    expect([(await row(first)).status, (await row(second)).status]).toEqual(["doing", "todo"]);
   });
 
   it("drops a parent and un-drops one child in one call", async () => {
@@ -81,8 +82,8 @@ describe("reopening inside a batch", () => {
     const a = (await add(pid, { parent_id: parent })).id;
     const b = (await add(pid, { parent_id: parent })).id;
     const out = await applyChanges(db, pid, [{ op: "wp", id: parent, ...drop }, { op: "wp", id: a, status: "todo" }], A);
-    expect([(await row(parent)).status, (await row(a)).status, (await row(b)).status]).toEqual(["doing", "todo", "dropped"]);
-    expect(out.ops[0]).toMatchObject({ status: "doing", version: (await row(parent)).version });
+    expect([(await row(parent)).status, (await row(a)).status, (await row(b)).status]).toEqual(["todo", "todo", "dropped"]);
+    expect(out.ops[0]).toMatchObject({ status: "todo", version: (await row(parent)).version });
   });
 
   it("refuses a create below a parent an earlier op dropped, writing nothing", async () => {

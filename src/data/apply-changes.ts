@@ -27,7 +27,7 @@ import {
   type Diff,
 } from "./util";
 import { activitySet, isSystem, projectActivityStmt } from "./activity";
-import { ID_RE, PROJECT_OPEN_SQL, WRITE_COLS, applyActualDates, normaliseWp, planDrop, planReopen, stakeholderStmts } from "./workpackages";
+import { ID_RE, PROJECT_OPEN_SQL, WRITE_COLS, applyActualDates, normaliseWp, planDrop, planParentSwitch, planReopen, stakeholderStmts } from "./workpackages";
 import { MS_FIELDS, idList, normaliseMs, reachStmts } from "./milestones";
 import {
   OPENING_DECISIONS,
@@ -37,6 +37,7 @@ import {
   gateLockedError,
   gatesEnforced,
   latestDecisionSql,
+  lockStartedIds,
   lockingGates,
   type GateRef,
 } from "./gates";
@@ -49,7 +50,9 @@ import {
   openDescendants,
   openSubWpsError,
   parentGateLocked,
-  reopenStatus,
+  parentRuleStatus,
+  parentRuleStatuses,
+  parentStatusWarning,
   type StatusWarning,
   isClosedProjectStatus,
   isOpenWpStatus,
@@ -351,12 +354,13 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
       .sort(gateOrder);
     const children = new Map<string, Wp[]>();
     for (const w of wps.values()) if (w.parent_id && !w.deleted_at && !w.gate_override_at) children.set(w.parent_id, [...(children.get(w.parent_id) ?? []), w]);
+    const started = closedGates.length ? lockStartedIds(wps.values()) : new Set<string>();
     for (const g of closedGates) {
       const ref: GateRef = { milestone_id: g.id, title: g.title };
       const stack: string[] = [];
       for (const id of g.unlocks) {
         const w = liveWp(id);
-        if (!w || w.gate_override_at || w.status === "doing" || w.status === "done" || w.progress !== 0) continue;
+        if (!w || w.gate_override_at || started.has(id)) continue;
         roots.add(id);
         stack.push(id);
       }
@@ -475,33 +479,36 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     for (const m of mss.values()) if (!m.deleted_at && !m.reached && qualifies(m)) m.reached = true;
   }
 
-  /** Reopens the ancestors of `child` (its state after op `i`) that the change asks for, on the overlay and as statements. */
-  function reopenParents(i: number, before: Wp | null, child: WorkpackageRow): { stmts: D1PreparedStatement[]; gateIds: string[] } {
-    const parents = ancestorsToReopen(wps, before, child, () => openDescendants(wps.values(), child.id).length > 0);
-    if (!parents.length) return { stmts: [], gateIds: [] };
-    if (closed) throw projectClosedError(projectId, project!.status);
-    // A gate lock does not stop reopening a parent (it only warns), but an unstarted locked parent only goes back to
-    // todo, so it stays the lock root for later ops. Read before any of them is reopened.
-    const gated = by.channel !== "system" && enforced;
-    const locked = gated ? locks().by : new Map<string, GateRef[]>();
-    const guards: D1PreparedStatement[] = [];
-    const gateIds: string[] = [];
+  /**
+   * The parent rule for op `i` on the overlay and as statements: reopens the done or dropped ancestors of `child` (its
+   * state after the op) that the change asks for, and sets every todo or doing parent above it (and above `before`'s
+   * parent on a move) to todo or doing by its sub-work packages. The gate lock does not depend on this status (lockStartedIds).
+   */
+  function parentRule(i: number, before: Wp | null, child: WorkpackageRow): { stmts: D1PreparedStatement[]; reopened: number } {
+    const reopen = ancestorsToReopen(wps, before, child, () => openDescendants(wps.values(), child.id).length > 0);
+    if (reopen.length && closed) throw projectClosedError(projectId, project!.status);
+    const from = [child.parent_id, ...(before && before.parent_id !== child.parent_id ? [before.parent_id] : [])];
+    const statuses = parentRuleStatuses(wps, from, new Set(reopen.map((r) => r.id)));
+    if (!statuses.size) return { stmts: [], reopened: 0 };
+    // Read before any of them changes: the warning names the gates that lock a reopened ancestor.
+    const locked = reopen.length && by.channel !== "system" && enforced ? locks().by : new Map<string, GateRef[]>();
     const stmts: D1PreparedStatement[] = [];
-    for (const parent of parents) {
-      const gates = locked.get(parent.id);
-      const status = reopenStatus(parent, !!gates);
-      // Read without a lock and reopened to doing: a lock recorded meanwhile aborts the call instead of being lifted.
-      if (gated && !gates) {
-        guards.push(gateGuardStmt(db, parent.id));
-        gateIds.push(parent.id);
+    for (const [id, status] of statuses) {
+      const row = wps.get(id)!;
+      if (reopen.some((r) => r.id === id)) {
+        const plan = planReopen(db, projectId, row, child, by, now(), status);
+        stmts.push(...plan.stmts);
+        serverChanged(i, row, plan.after);
+        statusWarnings.push({ op: i, ...plan.warning });
+        const gates = locked.get(id);
+        if (gates) statusWarnings.push({ op: i, ...parentGateLocked(row, gates, status) });
+      } else {
+        const plan = planParentSwitch(db, projectId, row, status, by, now());
+        stmts.push(...plan.stmts);
+        serverChanged(i, row, plan.after);
       }
-      const plan = planReopen(db, projectId, parent, child, by, now(), status);
-      stmts.push(...plan.stmts);
-      serverChanged(i, parent, plan.after);
-      statusWarnings.push({ op: i, ...plan.warning });
-      if (gates) statusWarnings.push({ op: i, ...parentGateLocked(parent, gates, status) });
     }
-    return { stmts: [...guards, ...stmts], gateIds };
+    return { stmts, reopened: reopen.length };
   }
 
   /** Puts a status change the server made for op `i` on the overlay. */
@@ -588,6 +595,14 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     if (existing) {
       const known = sideRows.has(existing.id) ? readVersions.get(existing.id) : existing.version;
       if (expectedVersion !== undefined && expectedVersion !== known) throw new ConflictError("version conflict", existing);
+      // A parent's todo or doing follows its sub-work packages: the rule's status is stored (and judged by the gate checks).
+      if (fields.status === "todo" || fields.status === "doing") {
+        const rule = parentRuleStatus(wps.values(), existing.id);
+        if (rule && rule !== fields.status) {
+          fields.status = rule;
+          statusWarnings.push({ op: i, ...parentStatusWarning(existing, rule) });
+        }
+      }
       applyWpRules(existing, fields);
       if (fields.status === "done" && existing.status !== "done") {
         const open = openDescendants(wps.values(), existing.id);
@@ -652,10 +667,13 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
       };
       wps.set(existing.id, after);
       const dropped = changed.includes("status") && after.status === "dropped" ? dropChildren(i, after) : [];
-      const parents = changed.includes("status") || changed.includes("parent_id") ? reopenParents(i, existing, after) : { stmts: [], gateIds: [] };
+      const parents =
+        changed.includes("status") || changed.includes("parent_id") || changed.includes("progress")
+          ? parentRule(i, existing, after)
+          : { stmts: [], reopened: 0 };
       return {
-        ...base, changed: true, stmts: [...stmts, ...dropped, ...parents.stmts], gateIds: [...gateGuard.ids, ...parents.gateIds],
-        reopensOrCreates: reopening || parents.stmts.length > 0, dependsChanged: "depends_on" in diff,
+        ...base, changed: true, stmts: [...stmts, ...dropped, ...parents.stmts], gateIds: gateGuard.ids,
+        reopensOrCreates: reopening || parents.reopened > 0, dependsChanged: "depends_on" in diff,
         line: ackLine(after as unknown as Obj, opArgs, existing as unknown as Obj),
       };
     }
@@ -711,10 +729,10 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     targeted.add(id);
     createdBy.set(id, i);
     if (key) opKeys.set(key, [...new Set([...(opKeys.get(key) ?? []), id])]);
-    const parents = reopenParents(i, null, row);
+    const parents = parentRule(i, null, row);
     return {
       index: i, kind: "wp", key, ref, args: opArgs, id, create: true, changed: true, stmts: [...stmts, ...parents.stmts],
-      gateIds: [...gateGuard.ids, ...parents.gateIds], removalGuard: false,
+      gateIds: gateGuard.ids, removalGuard: false,
       reopensOrCreates: true, dependsChanged: fields.depends_on !== undefined, line: ackLine(row as unknown as Obj, opArgs),
     };
   }

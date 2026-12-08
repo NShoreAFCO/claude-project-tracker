@@ -4,7 +4,7 @@ import { activitySet, isSystem, projectActivityStmt, touchProject } from "./acti
 import { dependsOnInput, issuesOf, recomputeScheduleStmts, scheduleBatch, storeSchedule, snapWp, type ScheduleIssue } from "./schedule";
 import { WP_CATEGORIES, checkCategory, checkHuman } from "./categories";
 import { reachStmts } from "./milestones";
-import { gateGuardStmt, gateGuardedBatch, gatesEnforced, lockingGates, startGuard } from "./gates";
+import { gateGuardedBatch, gatesEnforced, lockingGates, startGuard } from "./gates";
 import { personOuts, personRefInput, personRefOut, resolvePersonRef } from "./persons";
 import {
   CLOSED_PROJECT_STATUSES,
@@ -22,9 +22,11 @@ import {
   openSubWpsError,
   parentGateLocked,
   parentProgressError,
+  parentRuleStatus,
+  parentRuleStatuses,
+  parentStatusWarning,
   parseBlockedBy,
   projectClosedError,
-  reopenStatus,
   verificationNotAboveSql,
   verifierInput,
   wpLabel,
@@ -32,6 +34,7 @@ import {
   type ChildrenDropped,
   type ParentGateLocked,
   type ParentReopened,
+  type ParentStatus,
   type ReopenStatus,
   type StatusWarning,
 } from "./rules";
@@ -366,12 +369,12 @@ async function checkParent(db: D1Database, projectId: string, selfId: string | n
 }
 
 /** Guard statement (first in the batch): fails it when work package `id` is not at `version` any more. */
-const versionGuardStmt = (db: D1Database, id: string, version: number): D1PreparedStatement =>
+export const versionGuardStmt = (db: D1Database, id: string, version: number): D1PreparedStatement =>
   db.prepare("UPDATE workpackage SET version = NULL WHERE id = ? AND (version != ? OR deleted_at IS NOT NULL)").bind(id, version);
-const VERSION_GUARD_FAILED = /NOT NULL constraint failed: workpackage\.version/i;
+export const VERSION_GUARD_FAILED = /NOT NULL constraint failed: workpackage\.version/i;
 
 /** The first of `rows` (as read) that changed or went to the trash since, as it is now; null when none did. */
-async function movedRow(db: D1Database, rows: WorkpackageRow[]): Promise<WorkpackageRow | null> {
+export async function movedRow(db: D1Database, rows: WorkpackageRow[]): Promise<WorkpackageRow | null> {
   for (const r of rows) {
     const now = await getWpAny(db, r.id);
     if (now && (now.version !== r.version || now.deleted_at)) return now;
@@ -435,8 +438,26 @@ export function planDrop(
 }
 
 /**
- * The write that sets a done or dropped ancestor of `child` back to `status` (doing, or todo for a gate-locked unstarted
- * one): progress and drop_reason unchanged (as when a person does it), verification cleared.
+ * The write that sets a todo or doing parent to `status` by the parent rule (its sub-work packages changed): the
+ * status rules and actual dates of that transition, no warning (the event records it).
+ */
+export function planParentSwitch(
+  db: D1Database,
+  projectId: string,
+  parent: WorkpackageRow,
+  status: ReopenStatus,
+  by: Caller,
+  ts: string,
+): { stmts: D1PreparedStatement[]; after: WorkpackageRow } {
+  const fields: Record<string, unknown> = { status };
+  applyWpRules(parent, fields);
+  applyActualDates(parent, fields);
+  return planStatusWrite(db, projectId, parent, fields, `${parent.title}: ${status} (follows its sub-work packages)`, by, ts, false);
+}
+
+/**
+ * The write that sets a done or dropped ancestor of `child` back to `status` (the parent rule's todo or doing):
+ * progress and drop_reason unchanged (as when a person does it), verification cleared.
  */
 export function planReopen(
   db: D1Database,
@@ -445,7 +466,7 @@ export function planReopen(
   child: Pick<WorkpackageRow, "id" | "code" | "title" | "status">,
   by: Caller,
   ts: string,
-  status: ReopenStatus = "doing",
+  status: ReopenStatus,
 ): { stmts: D1PreparedStatement[]; after: WorkpackageRow; warning: ParentReopened } {
   const fields: Record<string, unknown> = { status };
   applyWpRules(parent, fields);
@@ -500,6 +521,15 @@ export async function upsertWorkpackage(
     if (existing.project_id !== projectId)
       throw new ValidationError(`workpackage ${existing.id} belongs to project ${existing.project_id}`);
     if (typeof expectedVersion === "number" && expectedVersion !== existing.version) throw new ConflictError("version conflict", existing);
+    // A parent's todo or doing follows its sub-work packages: the rule's status is stored (and judged by the gate checks).
+    const ownWarnings: ParentStatus[] = [];
+    if (fields.status === "todo" || fields.status === "doing") {
+      const rule = parentRuleStatus(await listWorkpackages(db, projectId), existing.id);
+      if (rule && rule !== fields.status) {
+        fields.status = rule;
+        ownWarnings.push(parentStatusWarning(existing, rule));
+      }
+    }
     applyWpRules(existing, fields);
     // Done only without open work below (the transition only: other edits of a done parent stay possible).
     if (fields.status === "done" && existing.status !== "done") {
@@ -528,9 +558,10 @@ export async function upsertWorkpackage(
       }
     }
     // Dropping takes the open sub-work packages along; reactivated or newly placed open work reopens closed parents.
+    // The parent rule then sets the todo/doing parents above it (old and new place) by their sub-work packages.
     let cascade: Cascade = NO_CASCADE;
-    let reopen: Reopens = NO_REOPENS;
-    if (changed.includes("status") || changed.includes("parent_id")) {
+    let reopen: ParentRule = NO_PARENT_RULE;
+    if (changed.includes("status") || changed.includes("parent_id") || changed.includes("progress")) {
       let all = await listWorkpackages(db, projectId);
       const state = next as unknown as WorkpackageRow;
       if (changed.includes("status") && state.status === "dropped") {
@@ -539,12 +570,13 @@ export async function upsertWorkpackage(
       }
       const byId = new Map(all.map((w) => [w.id, w]));
       const targets = ancestorsToReopen(byId, existing, state, () => openDescendants(all, existing.id).length > 0);
-      reopen = await planReopens(db, projectId, targets, state, by);
-      if (reopen.warnings.length && closed) throw projectClosedError(projectId, project.status);
+      if (targets.length && closed) throw projectClosedError(projectId, project.status);
+      const from = [state.parent_id, ...(existing.parent_id !== state.parent_id ? [existing.parent_id] : [])];
+      reopen = await planParentRule(db, projectId, all.map((w) => (w.id === existing.id ? state : w)), from, by, targets, state);
     }
     if (!Object.keys(diff).length) {
       const { issues } = await recomputeScheduleStmts(db, projectId);
-      return { ...(await withPersonOuts(db, project, [existing]))[0], warnings: issuesOf(issues, existing.id) };
+      return { ...(await withPersonOuts(db, project, [existing]))[0], warnings: [...issuesOf(issues, existing.id), ...ownWarnings] };
     }
     const schedule = await recomputeScheduleStmts(db, projectId, {
       wps: [snapWp(next as unknown as WorkpackageRow)],
@@ -562,7 +594,7 @@ export async function upsertWorkpackage(
     const reopening = changed.includes("status") && isOpenWpStatus(String(next.status));
     const projectGuard = reopening ? `project_id = CASE WHEN ${PROJECT_OPEN_SQL} THEN project_id ELSE NULL END, ` : "";
     // With other rows to change, a lost version race of this row must not leave them changed on their own.
-    const ownGuard = reopen.warnings.length || cascade.rows.length ? [versionGuardStmt(db, existing.id, existing.version)] : [];
+    const ownGuard = reopen.read.length || cascade.rows.length ? [versionGuardStmt(db, existing.id, existing.version)] : [];
     const cascadeGuards = cascade.rows.map((w) => versionGuardStmt(db, w.id, w.version));
     const guards = [...ownGuard, ...cascadeGuards, ...reopen.guards, ...gateGuard.stmts];
     const res = await projectGuarded(db, projectId, () =>
@@ -598,12 +630,12 @@ export async function upsertWorkpackage(
           ...reachStmts(db, projectId, by),
           ...schedule.stmts,
         ],
-        [...gateGuard.ids, ...reopen.gateIds],
+        gateGuard.ids,
         by,
       ),
     ).catch(async (e) => {
       if (!VERSION_GUARD_FAILED.test(String((e as Error)?.message ?? e))) throw e;
-      // `current` is the row that moved: this one, a sub-work package to drop or a parent to reopen.
+      // `current` is the row that moved: this one, a sub-work package to drop or a parent the rule changes.
       const moved = await movedRow(db, [existing, ...cascade.rows, ...reopen.read]);
       throw new ConflictError("version conflict", moved ?? (await getWp(db, existing.id)));
     });
@@ -612,7 +644,7 @@ export async function upsertWorkpackage(
       await storeSchedule(db, projectId);
       throw new ConflictError("version conflict", await getWp(db, existing.id));
     }
-    const warnings = [...issuesOf(schedule.issues, existing.id), ...cascade.warnings, ...reopen.warnings];
+    const warnings = [...issuesOf(schedule.issues, existing.id), ...ownWarnings, ...cascade.warnings, ...reopen.warnings];
     return { ...(await getWpOut(db, project, existing.id)), warnings };
   }
 
@@ -671,9 +703,10 @@ export async function upsertWorkpackage(
     last_changed_at: isSystem(by) ? null : ts,
   };
   const projectAct = projectActivityStmt(db, by, projectId, ts, false);
-  // Open work created below a done parent reopens it.
-  const byId = new Map((row.parent_id ? await listWorkpackages(db, projectId) : []).map((w) => [w.id, w]));
-  const reopen = await planReopens(db, projectId, ancestorsToReopen(byId, null, row, () => false), row, by);
+  // Open work created below a done parent reopens it; the parent rule sets the parents above it.
+  const siblings = row.parent_id ? await listWorkpackages(db, projectId) : [];
+  const targets = ancestorsToReopen(new Map(siblings.map((w) => [w.id, w])), null, row, () => false);
+  const reopen = row.parent_id ? await planParentRule(db, projectId, [...siblings, row], [row.parent_id], by, targets, row) : NO_PARENT_RULE;
   const schedule = await recomputeScheduleStmts(db, projectId, {
     wps: [snapWp(row)],
     checkDependsOn: fields.depends_on !== undefined ? id : undefined,
@@ -709,7 +742,7 @@ export async function upsertWorkpackage(
         ...reachStmts(db, projectId, by),
         ...schedule.stmts,
       ],
-      [...gateGuard.ids, ...reopen.gateIds],
+      gateGuard.ids,
       by,
     ),
   ).catch(async (e) => {
@@ -738,37 +771,50 @@ function planCascade(db: D1Database, projectId: string, all: WorkpackageRow[], r
 }
 
 /**
- * `read`: the parents to reopen as read (version guards in `guards`); `gateIds`: the parents whose gate guard is in
- * `guards` (a failed one is GATE_LOCKED).
+ * The parent rule's writes: `read` the changed parents as read (version guards in `guards`), `reopened` how many of
+ * them were done or dropped.
  */
-type Reopens = {
+export type ParentRule = {
   read: WorkpackageRow[];
   guards: D1PreparedStatement[];
-  gateIds: string[];
   stmts: D1PreparedStatement[];
   warnings: Array<ParentReopened | ParentGateLocked>;
+  reopened: number;
 };
-const NO_REOPENS: Reopens = { read: [], guards: [], gateIds: [], stmts: [], warnings: [] };
+const NO_PARENT_RULE: ParentRule = { read: [], guards: [], stmts: [], warnings: [], reopened: 0 };
 
-/** Statements that reopen the ancestors `parents` (ancestorsToReopen) of `child` (its state after the write). */
-async function planReopens(db: D1Database, projectId: string, parents: WorkpackageRow[], child: WorkpackageRow, by: Caller): Promise<Reopens> {
-  const out: Reopens = { read: parents, guards: [], gateIds: [], stmts: [], warnings: [] };
+/**
+ * Statements for the parent rule above the parent ids `from` (parentRuleStatuses): `all` is the project's live rows in
+ * their state after the write, `reopen` the done or dropped ancestors the write reopens (ancestorsToReopen) because of
+ * `child`. Each changed parent gets a version guard, a versioned UPDATE and an event. The gate lock does not depend on
+ * the status chosen here (gates.ts counts a parent as started by the work below it), so no gate guard is needed.
+ */
+export async function planParentRule(
+  db: D1Database,
+  projectId: string,
+  all: WorkpackageRow[],
+  from: Array<string | null>,
+  by: Caller,
+  reopen: WorkpackageRow[] = [],
+  child?: WorkpackageRow,
+): Promise<ParentRule> {
+  const byId = new Map(all.map((w) => [w.id, w]));
+  const statuses = parentRuleStatuses(byId, from, new Set(reopen.map((r) => r.id)));
+  if (!statuses.size) return NO_PARENT_RULE;
+  const out: ParentRule = { read: [], guards: [], stmts: [], warnings: [], reopened: 0 };
   const ts = now();
   const gated = by.channel !== "system" && gatesEnforced();
-  for (const parent of parents) {
-    // F5: a gate lock does not stop reopening a parent (it only warns), but an unstarted locked parent only goes back
-    // to todo: it stays the lock root, so the lock on the written work package and its siblings stays.
-    const gates = gated ? await lockingGates(db, parent.id) : [];
-    const status = reopenStatus(parent, gates.length > 0);
-    const plan = planReopen(db, projectId, parent, child, by, ts, status);
+  for (const [id, status] of statuses) {
+    const parent = byId.get(id)!;
+    out.read.push(parent);
     out.guards.push(versionGuardStmt(db, parent.id, parent.version));
-    // Read without a lock and reopened to doing: a lock recorded meanwhile aborts the write instead of being lifted.
-    if (gated && !gates.length) {
-      out.guards.push(gateGuardStmt(db, parent.id));
-      out.gateIds.push(parent.id);
-    }
-    out.stmts.push(...plan.stmts);
-    out.warnings.push(plan.warning, ...(gates.length ? [parentGateLocked(parent, gates, status)] : []));
+    if (child && reopen.some((r) => r.id === id)) {
+      const gates = gated ? await lockingGates(db, parent.id) : [];
+      const plan = planReopen(db, projectId, parent, child, by, ts, status);
+      out.stmts.push(...plan.stmts);
+      out.warnings.push(plan.warning, ...(gates.length ? [parentGateLocked(parent, gates, status)] : []));
+      out.reopened++;
+    } else out.stmts.push(...planParentSwitch(db, projectId, parent, status, by, ts).stmts);
   }
   return out;
 }
