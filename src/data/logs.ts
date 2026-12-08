@@ -3,7 +3,15 @@ import { reachStmts } from "./milestones";
 import { gateGuardStmt, gateGuardedBatch, gateLockedError, lockingGates } from "./gates";
 import { LIVE, NotFoundError, ValidationError, eventStmt, newId, now, type Diff } from "./util";
 import { activitySet } from "./activity";
-import { TransitionError, signOffGuardStmt, verificationGuardStmt, verificationGuarded, verificationRequiredError } from "./rules";
+import {
+  TransitionError,
+  parentProgressError,
+  signOffGuardStmt,
+  verificationGuardStmt,
+  verificationGuarded,
+  verificationRequiredError,
+  wpDroppedError,
+} from "./rules";
 import { canDo, requireAction } from "../auth/permissions";
 
 async function requireProject(db: D1Database, id: string): Promise<void> {
@@ -136,6 +144,24 @@ const DONE_GUARD_FAILED = /NOT NULL constraint failed: workpackage\.weight/i;
 const doneGuardStmt = (db: D1Database, wpId: string): D1PreparedStatement =>
   db.prepare("UPDATE workpackage SET weight = NULL WHERE id = ? AND status = 'done'").bind(wpId);
 
+/** SQL: WP alias `w` has a sub-work package that is neither dropped nor in the trash (isParentWp). */
+const hasLiveChildSql = (w: string): string =>
+  `EXISTS (SELECT 1 FROM workpackage c WHERE c.parent_id = ${w}.id AND c.id != ${w}.id AND c.deleted_at IS NULL AND c.status != 'dropped')`;
+
+/** A dropped work package and a parent take no progress value; read from the stored rows. */
+async function progressRefusal(db: D1Database, wp: WorkpackageRow): Promise<TransitionError | null> {
+  const now = await db
+    .prepare(`SELECT w.status, ${hasLiveChildSql("w")} AS parent FROM workpackage w WHERE w.id = ?`)
+    .bind(wp.id)
+    .first<{ status: string; parent: number }>();
+  if (now?.status === "dropped") return wpDroppedError(wp);
+  return now?.parent ? parentProgressError(wp) : null;
+}
+
+/** Guard for a progress value (first in the batch): fails when progressRefusal applies when the batch runs. */
+const progressGuardStmt = (db: D1Database, wpId: string): D1PreparedStatement =>
+  db.prepare(`UPDATE workpackage SET weight = NULL WHERE id = ? AND (status = 'dropped' OR ${hasLiveChildSql("workpackage")})`).bind(wpId);
+
 /**
  * Spec §25 (D21 d): a person in the dashboard with write access may authorise a progress log on a done
  * WP (same who-may rule as the gate override). Agents, service tokens and the system never can.
@@ -222,6 +248,11 @@ export async function logProgress(
     if (gates.length) throw lockedLogError(gateLockedError(plog.id, gates, by));
     gateGuard.stmts.push(gateGuardStmt(db, plog.id));
     gateGuard.ids.push(plog.id);
+  }
+  // A progress value goes to a work package whose progress is its own: not dropped, not a parent.
+  if (plog && progress !== null) {
+    const refused = await progressRefusal(db, plog);
+    if (refused) throw refused;
   }
   // A WP that becomes done between the read and the write must not take an unauthorised progress log.
   const doneGuard = plog && !wasDone ? [doneGuardStmt(db, plog.id)] : [];
@@ -335,14 +366,16 @@ export async function logProgress(
     }),
   );
   const reach = Object.keys(diff).length ? reachStmts(db, input.project_id, by) : [];
-  const guards = [...doneGuard, ...gateGuard.stmts, ...verifyGuard];
+  const progressGuard = plog && progress !== null ? [progressGuardStmt(db, plog.id)] : [];
+  const guards = [...doneGuard, ...gateGuard.stmts, ...progressGuard, ...verifyGuard];
   const batch = [...guards, ...stmts, ...reach];
   if (beforeProgressWrite) await beforeProgressWrite();
   let res: D1Result[];
   try {
     res = await verificationGuarded(db, wp?.id ?? "", () => gateGuardedBatch(db, batch, gateGuard.ids, by), signOffGuarded ? by : undefined);
   } catch (e) {
-    if (plog && DONE_GUARD_FAILED.test(String((e as Error)?.message ?? e))) throw wpDoneError(plog.id, by);
+    if (plog && DONE_GUARD_FAILED.test(String((e as Error)?.message ?? e)))
+      throw (progress !== null && (await progressRefusal(db, plog))) || wpDoneError(plog.id, by);
     if (e instanceof TransitionError && e.current?.code === "GATE_LOCKED") throw lockedLogError(e);
     throw e;
   }

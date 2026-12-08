@@ -191,6 +191,32 @@ export function applyWpRules(before: WpRuleState | null, fields: Record<string, 
   }
 }
 
+// ---- parents: progress is calculated, never written
+
+/** A parent has a sub-work package that is neither dropped nor in the trash (the ones computeWpProgress averages). */
+export function isParentWp(wps: Iterable<Pick<WorkpackageRow, "id" | "parent_id" | "status"> & { deleted_at?: string | null }>, id: string): boolean {
+  for (const w of wps) if (w.parent_id === id && w.id !== id && !w.deleted_at && w.status !== "dropped") return true;
+  return false;
+}
+
+/**
+ * Whether a create/update carries a progress value that a parent refuses: one that differs from the stored value.
+ * 100 together with status done is what done does by itself.
+ */
+export const changesParentProgress = (before: Pick<WorkpackageRow, "progress">, fields: { status?: unknown; progress?: unknown }): boolean =>
+  typeof fields.progress === "number" && fields.progress !== before.progress && !(fields.status === "done" && fields.progress === 100);
+
+export const parentProgressError = (wp: Pick<WorkpackageRow, "code" | "title">): TransitionError =>
+  new TransitionError(
+    `work package ${wpLabel(wp)} has sub-work packages: progress of a parent is calculated from them; log on one of them, or set the status with upsert_workpackage`,
+    { code: "PARENT_PROGRESS" },
+  );
+
+export const wpDroppedError = (wp: Pick<WorkpackageRow, "code" | "title">): TransitionError =>
+  new TransitionError(`work package ${wpLabel(wp)} is dropped: set a status with upsert_workpackage before logging progress on it`, {
+    code: "WP_DROPPED",
+  });
+
 // ---- done parents: a done work package has no open work below it
 
 type TreeRow = Pick<WorkpackageRow, "id" | "parent_id" | "status" | "title" | "code" | "sort"> & { deleted_at?: string | null };

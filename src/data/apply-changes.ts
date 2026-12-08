@@ -44,12 +44,15 @@ import {
   addsOpenWork,
   applyVerificationRules,
   applyWpRules,
+  changesParentProgress,
   doneAncestors,
   openDescendants,
   openSubWpsError,
   type ParentReopened,
   isClosedProjectStatus,
   isOpenWpStatus,
+  isParentWp,
+  parentProgressError,
   parseBlockedBy,
   projectClosedError,
   verificationNotAboveSql,
@@ -556,6 +559,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
       applyVerificationRules(existing, fields, by);
       applyActualDates(existing, fields);
       const gateGuard = startGuardPlan(existing, fields);
+      if (changesParentProgress(existing, fields) && isParentWp(wps.values(), existing.id)) throw parentProgressError(existing);
       if (closed && fields.status !== undefined && fields.status !== existing.status && isOpenWpStatus(String(fields.status)))
         throw projectClosedError(projectId, project!.status);
       if ("parent_id" in fields) checkParent(existing.id, fields.parent_id);

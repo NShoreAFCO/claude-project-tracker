@@ -12,12 +12,15 @@ import {
   addsOpenWork,
   applyVerificationRules,
   applyWpRules,
+  changesParentProgress,
   checkBlockedRef,
   doneAncestors,
   isClosedProjectStatus,
   isOpenWpStatus,
+  isParentWp,
   openDescendants,
   openSubWpsError,
+  parentProgressError,
   parseBlockedBy,
   projectClosedError,
   verificationNotAboveSql,
@@ -460,6 +463,8 @@ export async function upsertWorkpackage(
     applyActualDates(existing, fields);
     // F5: a gate-locked WP (or sub-WP) is not started without an override (pre-check here, guard in the batch).
     const gateGuard = await startGuard(db, by, existing, fields);
+    if (changesParentProgress(existing, fields) && isParentWp(await listWorkpackages(db, projectId), existing.id))
+      throw parentProgressError(existing);
     // A done/abandoned project gets no open work back (edits that keep the status stay possible).
     if (closed && fields.status !== undefined && fields.status !== existing.status && isOpenWpStatus(String(fields.status)))
       throw projectClosedError(projectId, project.status);
