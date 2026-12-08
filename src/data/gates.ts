@@ -68,17 +68,20 @@ const noLiveChildSql = (w: string): string =>
  * that are done, have progress, or are doing without sub-WPs. Step: the live parent of a member that is itself not
  * dropped, not overridden and started (doing, done or progress). An overridden sub-WP's work does not count for the
  * WPs above it, so the parent rule (a parent is doing while a sub-WP is) never lifts a lock that an override let through.
- * Only the projects that hold a WP in the unlocks of a closed gate are scanned: a lock never reaches another project.
+ * `scope`: the SQL condition on the anchor's project. In the lock (`startedCte`) only the projects that hold a WP in the
+ * unlocks of a closed gate are scanned: a lock never reaches another project. That scope can only add locks, so it is
+ * used where a lock is read, never to decide whether a write needs a guard (`hasStartedBelow` scans the WP's project).
  */
-const startedCte = `gst(id) AS (
+const startedCteIn = (scope: string): string => `gst(id) AS (
     SELECT s.id FROM workpackage s WHERE s.deleted_at IS NULL AND s.status != 'dropped'
       AND (s.status = 'done' OR s.progress > 0 OR (s.status = 'doing' AND ${noLiveChildSql("s")}))
-      AND s.project_id IN (SELECT gpw.project_id FROM milestone_link gpl JOIN milestone gpm ON gpm.id = gpl.milestone_id
-        JOIN workpackage gpw ON gpw.id = gpl.workpackage_id WHERE gpl.role = 'unlocks' AND ${gateClosedSql("gpm")})
+      AND ${scope}
     UNION
     SELECT sp.id FROM gst JOIN workpackage sm ON sm.id = gst.id JOIN workpackage sp ON sp.id = sm.parent_id
       WHERE sm.gate_override_at IS NULL AND sm.status != 'dropped' AND (sm.status IN ('doing', 'done') OR sm.progress > 0)
         AND sp.deleted_at IS NULL)`;
+const startedCte = startedCteIn(`s.project_id IN (SELECT gpw.project_id FROM milestone_link gpl JOIN milestone gpm ON gpm.id = gpl.milestone_id
+        JOIN workpackage gpw ON gpw.id = gpl.workpackage_id WHERE gpl.role = 'unlocks' AND ${gateClosedSql("gpm")})`);
 
 /**
  * SQL: WP alias `w` has not been started. Started = done, any progress, or doing when it has no sub-WPs or has started,
@@ -90,10 +93,10 @@ const gstSql = `WITH RECURSIVE ${startedCte} SELECT id FROM gst`;
 const unstartedSql = (w: string, gst = gstSql): string =>
   `(NOT (${w}.status = 'done' OR ${w}.progress > 0 OR (${w}.status = 'doing' AND (${noLiveChildSql(w)} OR ${w}.id IN (${gst})))))`;
 
+type LockRow = Pick<WorkpackageRow, "id" | "parent_id" | "status" | "progress" | "gate_override_at"> & { deleted_at?: string | null };
+
 /** Started for the gate lock (the rule of unstartedSql), on in-memory rows of one project: the ids of the started WPs. */
-export function lockStartedIds(
-  rows: Iterable<Pick<WorkpackageRow, "id" | "parent_id" | "status" | "progress" | "gate_override_at"> & { deleted_at?: string | null }>,
-): Set<string> {
+export function lockStartedIds(rows: Iterable<LockRow>): Set<string> {
   const live = [...rows].filter((w) => !w.deleted_at);
   const byId = new Map(live.map((w) => [w.id, w]));
   const parents = new Set(live.filter((w) => w.status !== "dropped" && w.parent_id && w.parent_id !== w.id).map((w) => w.parent_id!));
@@ -115,6 +118,23 @@ export function lockStartedIds(
       .filter((w) => w.status === "done" || w.progress > 0 || (w.status === "doing" && (!parents.has(w.id) || gst.has(w.id))))
       .map((w) => w.id),
   );
+}
+
+/**
+ * The reopened ancestors (`reopen`: done or dropped work packages a write sets back to todo or doing) that count as
+ * started for the lock once the parent rule's `statuses` are stored (`rows`: the project's rows after the write, before
+ * those statuses). Such a reopen starts that ancestor: below a gate lock it is refused like any other start, and the
+ * write carries a gate guard on it. Decided on the rows alone, whether or not a gate is closed when they were read.
+ */
+export function startedReopens(
+  rows: Iterable<LockRow>,
+  statuses: ReadonlyMap<string, WorkpackageRow["status"]>,
+  reopen: Iterable<{ id: string }>,
+): string[] {
+  const ids = [...reopen].map((r) => r.id).filter((id) => statuses.has(id));
+  if (!ids.length) return [];
+  const started = lockStartedIds([...rows].map((w) => (statuses.has(w.id) ? { ...w, status: statuses.get(w.id)! } : w)));
+  return ids.filter((id) => started.has(id));
 }
 
 /**
@@ -239,9 +259,16 @@ export const gateGuardStmt = (db: D1Database, wpId: string, onlyViaAncestor = fa
 
 const isStartedStatus = (s: unknown): boolean => s === "doing" || s === "done";
 
-/** WP `wpId` has started, not overridden work at or below it (`gst`): a doing parent status would count as started. */
+/**
+ * WP `wpId` has started, not overridden work at or below it (`gst`): a doing parent status would count as started.
+ * Scans the WP's own project whether or not it has a closed gate now: a lock recorded before the write still needs the
+ * guard that this answer decides on.
+ */
 const hasStartedBelow = async (db: D1Database, wpId: string): Promise<boolean> =>
-  !!(await db.prepare(`SELECT 1 AS hit WHERE ? IN (${gstSql})`).bind(wpId).first());
+  !!(await db
+    .prepare(`WITH RECURSIVE ${startedCteIn("s.project_id = (SELECT pw.project_id FROM workpackage pw WHERE pw.id = ?1)")} SELECT 1 AS hit WHERE ?1 IN (SELECT id FROM gst)`)
+    .bind(wpId)
+    .first());
 
 /**
  * Writes that would start a gate-locked WP are refused for every caller but the system: agents always,
@@ -282,8 +309,9 @@ export async function startGuard(
       out.stmts.push(gateGuardStmt(db, wp.id));
       out.ids.push(wp.id);
     } else if (toStarted) {
-      // A parent's doing from the rule: refused only when it would count as started (work below it that counts).
-      const gates = below ? await lockingGates(db, wp.id) : [];
+      // A parent's doing from the rule: refused only when it would count as started (progress of its own, or work below
+      // it that counts).
+      const gates = below || progress > 0 ? await lockingGates(db, wp.id) : [];
       if (gates.length) throw gateLockedError(wp.id, gates, by);
       out.stmts.push(gateGuardStmt(db, wp.id, false, true));
       out.ids.push(wp.id);

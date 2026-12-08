@@ -18,9 +18,9 @@ const structure = `# Structuring a project
 ## Status and details
 - blocked only for a real blocker (blocked_by wp:<id>, ms:<id> or ext:<text>; blocked_since defaults to today); waiting for a deliberate deferral (waiting_reason); dropped needs drop_reason. A todo WP whose progress rises above 0 becomes doing unless the call sets status.
 - A WP with sub-WPs has calculated progress: set none on it (PARENT_PROGRESS) or on a dropped WP (WP_DROPPED). done is refused while a sub-WP is open (OPEN_SUBWPS); dropped drops the open ones too.
-- A todo/doing parent is doing while a sub-WP is started (doing, done, progress), else todo (setting the other: PARENT_STATUS). Open work reactivated or put below reopens closed parents so (PARENT_REOPENED; PARENT_GATE_LOCKED: still locked, tell the user); below a dropped one: refused.
-- Creating a WP, fill deliverable and acceptance_criteria_md, choose verification (get_guide verification). Set owner when it is not the project owner; priority_stakeholders lists persons to keep informed.
-- create_baseline snapshots all start/end and due dates; get_project reports baseline_start, baseline_end and slip_days (end minus baseline end) against the latest.
+- A todo/doing parent is doing while a sub-WP is started (doing, done, progress), else todo (setting the other: PARENT_STATUS); gate locks stay. Open work reactivated or put below reopens closed parents so (PARENT_REOPENED; PARENT_GATE_LOCKED: still locked, tell the user); below a dropped one: refused.
+- For a new WP, fill deliverable and acceptance_criteria_md, choose verification (get_guide verification). Set owner if not the project owner; priority_stakeholders: persons to keep informed.
+- create_baseline snapshots start/end and due dates; get_project reports baseline_start, baseline_end and slip_days (end minus baseline end) against the latest.
 - Keep one HANDOFF.md per project folder (done, open points, next step).
 - Give every task you create a short description_md (2–5 lines): what it produces, how it is checked, and the path or link of the local document it works from. People read it in the task's pop-out; get_project summary and outline leave it out.
 - Attach a context document to a task (write_context) only for real material such as a spec, test plan or notes, not to repeat the description.`;

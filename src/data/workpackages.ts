@@ -4,7 +4,7 @@ import { activitySet, isSystem, projectActivityStmt, touchProject } from "./acti
 import { dependsOnInput, issuesOf, recomputeScheduleStmts, scheduleBatch, storeSchedule, snapWp, type ScheduleIssue } from "./schedule";
 import { WP_CATEGORIES, checkCategory, checkHuman } from "./categories";
 import { reachStmts } from "./milestones";
-import { gateGuardedBatch, gatesEnforced, lockingGates, startGuard } from "./gates";
+import { gateGuardStmt, gateGuardedBatch, gateLockedError, gatesEnforced, lockingGates, startGuard, startedReopens } from "./gates";
 import { personOuts, personRefInput, personRefOut, resolvePersonRef } from "./persons";
 import {
   CLOSED_PROJECT_STATUSES,
@@ -635,7 +635,7 @@ export async function upsertWorkpackage(
           ...reachStmts(db, projectId, by),
           ...schedule.stmts,
         ],
-        gateGuard.ids,
+        [...gateGuard.ids, ...reopen.gateIds],
         by,
       ),
     ).catch(async (e) => {
@@ -747,7 +747,7 @@ export async function upsertWorkpackage(
         ...reachStmts(db, projectId, by),
         ...schedule.stmts,
       ],
-      gateGuard.ids,
+      [...gateGuard.ids, ...reopen.gateIds],
       by,
     ),
   ).catch(async (e) => {
@@ -776,26 +776,28 @@ function planCascade(db: D1Database, projectId: string, all: WorkpackageRow[], r
 }
 
 /**
- * The parent rule's writes: `read` the changed parents as read (version guards in `guards`), `reopened` how many of
- * them were done or dropped.
+ * The parent rule's writes: `read` the changed parents as read (version guards and gate guards in `guards`, the ids of
+ * the gate guards in `gateIds`), `reopened` how many of them were done or dropped.
  */
 export type ParentRule = {
   read: WorkpackageRow[];
   guards: D1PreparedStatement[];
+  gateIds: string[];
   stmts: D1PreparedStatement[];
   warnings: ParentReopened[];
   /** Reopened parents whose gate lock is read after the write (parentRuleWarnings). */
   lockCheck: Map<string, { parent: WorkpackageRow; status: ReopenStatus }>;
   reopened: number;
 };
-const NO_PARENT_RULE: ParentRule = { read: [], guards: [], stmts: [], warnings: [], lockCheck: new Map(), reopened: 0 };
+const NO_PARENT_RULE: ParentRule = { read: [], guards: [], gateIds: [], stmts: [], warnings: [], lockCheck: new Map(), reopened: 0 };
 
 /**
  * Statements for the parent rule above the parent ids `from` (parentRuleStatuses): `all` is the project's live rows in
  * their state after the write, `reopen` the done or dropped ancestors the write reopens (ancestorsToReopen) because of
  * `child`, `emptied` the parents it took a sub-work package from (lostParent). Each changed parent gets a version guard,
  * a versioned UPDATE and an event. The gate lock does not depend on the status chosen here (gates.ts counts a parent as
- * started by the work below it), so no gate guard is needed.
+ * started by the work below it), but a reopened ancestor that then counts as started is started by this write: refused
+ * while it is gate-locked (pre-check, and a gate guard on it in `guards`), as starting it directly would be.
  */
 export async function planParentRule(
   db: D1Database,
@@ -811,9 +813,17 @@ export async function planParentRule(
   const lost = new Set(emptied.filter((e): e is string => !!e));
   const statuses = parentRuleStatuses(byId, from, new Set(reopen.map((r) => r.id)), lost);
   if (!statuses.size) return NO_PARENT_RULE;
-  const out: ParentRule = { read: [], guards: [], stmts: [], warnings: [], lockCheck: new Map(), reopened: 0 };
+  const out: ParentRule = { read: [], guards: [], gateIds: [], stmts: [], warnings: [], lockCheck: new Map(), reopened: 0 };
   const ts = now();
   const gated = by.channel !== "system" && gatesEnforced();
+  if (gated && child) {
+    for (const id of startedReopens(all, statuses, reopen)) {
+      const gates = await lockingGates(db, id);
+      if (gates.length) throw gateLockedError(id, gates, by);
+      out.guards.push(gateGuardStmt(db, id));
+      out.gateIds.push(id);
+    }
+  }
   for (const [id, status] of statuses) {
     const parent = byId.get(id)!;
     out.read.push(parent);
