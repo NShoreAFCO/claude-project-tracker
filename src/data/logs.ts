@@ -12,6 +12,7 @@ import {
   verificationGuarded,
   verificationRequiredError,
   wpDroppedError,
+  parentRuleStatus,
 } from "./rules";
 import { canDo, requireAction } from "../auth/permissions";
 
@@ -257,8 +258,17 @@ export async function logProgress(
   }
   // A WP that becomes done between the read and the write must not take an unauthorised progress log.
   const doneGuard = plog && !wasDone ? [doneGuardStmt(db, plog.id)] : [];
-  // Spec F3, D21 (b): a progress log on a todo WP moves it to doing; progress >= 100 finishes it.
-  const nextStatus = plog ? (progress !== null && progress >= 100 ? "done" : plog.status === "todo" ? "doing" : plog.status) : null;
+  // Spec F3, D21 (b): a progress log on a todo WP moves it to doing; progress >= 100 finishes it. A log without
+  // progress on a todo parent starts nothing: the parent rule alone sets its status (null: no parent).
+  const ruleStatus =
+    plog && progress === null && plog.status === "todo" ? parentRuleStatus(await listWorkpackages(db, input.project_id), plog.id) : null;
+  const nextStatus = plog
+    ? progress !== null && progress >= 100
+      ? "done"
+      : plog.status === "todo"
+        ? (ruleStatus ?? "doing")
+        : plog.status
+    : null;
   // F2: progress >= 100 completes the WP; with a verification method the caller's person verifies it
   // (no person: refused, and re-checked by a guard first in the batch in case a verification appears meanwhile).
   const completes = !!plog && !wasDone && progress !== null && progress >= 100;
@@ -293,7 +303,7 @@ export async function logProgress(
         )
         .bind(progress, progress, progress, progress, progress, verifier, progress, ts, today, progress, today, ts, ...act.params, plog.id),
     );
-  } else if (plog && plog.status === "todo") {
+  } else if (plog && plog.status === "todo" && nextStatus === "doing") {
     stmts.push(
       db
         .prepare(
@@ -301,7 +311,7 @@ export async function logProgress(
         )
         .bind(today, ts, ...act.params, plog.id),
     );
-  } else if (plog && !plog.actual_start && plog.status !== "dropped") {
+  } else if (plog && !plog.actual_start && plog.status !== "dropped" && nextStatus !== "todo") {
     // D21 (b): a log on a WP under way (doing, blocked, waiting) without an actual start records it once.
     stmts.push(
       db
@@ -315,7 +325,8 @@ export async function logProgress(
   if (plog && nextStatus !== plog.status) diff.status = [plog.status, nextStatus];
   // D21 (b): the first progress log on a WP is its actual start (the log date, whatever the planned start);
   // reaching 100 is its actual end. Planned dates never move from a log (D21 f).
-  if (plog && !wasDone && !plog.actual_start && (progress !== null || plog.status !== "dropped")) diff.actual_start = [null, today];
+  if (plog && !wasDone && !plog.actual_start && nextStatus !== "todo" && (progress !== null || plog.status !== "dropped"))
+    diff.actual_start = [null, today];
   if (completes) diff.actual_end = [plog!.actual_end ?? null, today];
   // The automatic dates must leave a valid pair (end not before start); refuse before anything is written.
   if (plog && (diff.actual_start || diff.actual_end)) {
@@ -380,7 +391,8 @@ export async function logProgress(
           by,
         )
       : null;
-  const ruleGuards = rule?.read.length ? [versionGuardStmt(db, plog!.id, plog!.version), ...rule.guards] : [];
+  // The logged WP is version-guarded like any other write; the parents the rule changes too.
+  const ruleGuards = plog ? [versionGuardStmt(db, plog.id, plog.version), ...(rule?.guards ?? [])] : [];
   const guards = [...doneGuard, ...gateGuard.stmts, ...progressGuard, ...verifyGuard, ...ruleGuards];
   const batch = [...guards, ...stmts, ...(rule?.stmts ?? []), ...reach];
   if (beforeProgressWrite) await beforeProgressWrite();
@@ -391,8 +403,8 @@ export async function logProgress(
     if (plog && DONE_GUARD_FAILED.test(String((e as Error)?.message ?? e)))
       throw (progress !== null && (await progressRefusal(db, plog))) || wpDoneError(plog.id, by);
     if (e instanceof TransitionError && e.current?.code === "GATE_LOCKED") throw lockedLogError(e);
-    if (plog && rule && VERSION_GUARD_FAILED.test(String((e as Error)?.message ?? e)))
-      throw new ConflictError("version conflict", (await movedRow(db, [plog, ...rule.read])) ?? plog);
+    if (plog && VERSION_GUARD_FAILED.test(String((e as Error)?.message ?? e)))
+      throw new ConflictError("version conflict", (await movedRow(db, [plog, ...(rule?.read ?? [])])) ?? plog);
     throw e;
   }
   const eventId = Number(res[guards.length + stmts.length - 1].meta.last_row_id);

@@ -329,12 +329,15 @@ export function parentRuleStatus<T extends RuleRow>(rows: Iterable<T>, id: strin
  * The parent rule up the chains that start at the parent ids `from` (the state after a write in `byId`): a todo or doing
  * parent becomes doing when one of its live, not dropped sub-work packages is started, else todo; a parent that turns
  * doing counts as started for its own parent. `reopen`: done or dropped ancestors the write reopens (they take the rule's
- * status too). blocked, waiting, done and dropped parents stay. Returns the new statuses, nearest first.
+ * status too). blocked, waiting, done and dropped parents stay. `emptied`: work packages the write took a live, not
+ * dropped sub-work package from (lostParent); one left without any has no started sub-WP: a doing one with progress 0
+ * becomes todo. Returns the new statuses, nearest first.
  */
 export function parentRuleStatuses<T extends RuleRow>(
   byId: Map<string, T>,
   from: Iterable<string | null>,
   reopen: ReadonlySet<string> = new Set(),
+  emptied: ReadonlySet<string> = new Set(),
 ): Map<string, ReopenStatus> {
   const kids = liveChildren(byId.values());
   const state = new Map<string, Pick<WorkpackageRow, "status" | "progress">>();
@@ -345,7 +348,7 @@ export function parentRuleStatuses<T extends RuleRow>(
       const s = cur(a.id).status;
       if (s !== "todo" && s !== "doing" && !reopen.has(a.id)) continue;
       const list = (kids.get(a.id) ?? []).map(cur).filter((c) => c.status !== "dropped");
-      if (!list.length) continue;
+      if (!list.length && !(emptied.has(a.id) && s === "doing" && cur(a.id).progress <= 0)) continue;
       const next: ReopenStatus = list.some(isStartedWp) ? "doing" : "todo";
       if (next === s) continue;
       state.set(a.id, { status: next, progress: a.progress });
@@ -355,6 +358,18 @@ export function parentRuleStatuses<T extends RuleRow>(
   const out = new Map<string, ReopenStatus>();
   for (const id of order) if (state.get(id)!.status !== byId.get(id)!.status) out.set(id, state.get(id)!.status as ReopenStatus);
   return out;
+}
+
+/**
+ * The parent a write takes a live, not dropped sub-work package from (`before` → `after`: dropped, trashed or moved
+ * away), else null.
+ */
+export function lostParent(
+  before: Pick<WorkpackageRow, "status" | "parent_id"> & { deleted_at?: string | null },
+  after: Pick<WorkpackageRow, "status" | "parent_id"> & { deleted_at?: string | null },
+): string | null {
+  if (!before.parent_id || before.status === "dropped" || before.deleted_at) return null;
+  return after.status === "dropped" || after.deleted_at || after.parent_id !== before.parent_id ? before.parent_id : null;
 }
 
 /** A write on a parent that set todo or doing against its sub-work packages: the rule's status was stored instead. */
@@ -666,11 +681,10 @@ export async function moveWorkpackages(
   const removedLinks = links.map((l) => `${l.milestone_id}:${l.role}:${l.workpackage_id}`);
 
   // Parent rule: a parent that stays behind follows the sub-work packages it keeps.
+  // The moved WPs are open (not dropped), so each parent left behind lost a sub-work package.
   const behind = new Map(all.filter((w) => !moved.has(w.id)).map((w) => [w.id, w]));
-  const parentStatuses = parentRuleStatuses(
-    behind,
-    ids.map((id) => byId.get(id)!.parent_id).filter((p): p is string => !!p && !moved.has(p)),
-  );
+  const leftParents = ids.map((id) => byId.get(id)!.parent_id).filter((p): p is string => !!p && !moved.has(p));
+  const parentStatuses = parentRuleStatuses(behind, leftParents, new Set(), new Set(leftParents));
 
   // Moving drops the old project's milestone links, so an agent moving a gate-locked WP away would lift
   // the lock (spec F5: agents never override). Refused here and re-checked in the batch guard below.

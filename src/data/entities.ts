@@ -13,7 +13,7 @@ import { POLICY } from "../policy";
 import { isAgent } from "../auth/caller";
 import { requireAction } from "../auth/permissions";
 import { reachStmts } from "./milestones";
-import { agentGateRemovalError, gateClosedSql, gatesEnforced } from "./gates";
+import { agentGateRemovalError, gateClosedSql, gateGuardedBatch, gatesEnforced, startGuard } from "./gates";
 import { REDACTED_FIELDS } from "./persons";
 import { OPEN_WP_STATUSES, TransitionError, isClosedProjectStatus, projectClosedError } from "./rules";
 import { recomputeScheduleStmts, scheduleBatch, storeSchedule } from "./schedule";
@@ -287,7 +287,9 @@ export async function deleteEntity(
   if (kind === "workpackage") stmts.push(...reachStmts(db, projectId!, by));
   // Parent rule: the todo/doing parents above it follow the sub-work packages that stay.
   const rule =
-    kind === "workpackage" && row.parent_id ? await wpParentRule(db, projectId!, [id, ...children.workpackages], true, String(row.parent_id), by) : null;
+    kind === "workpackage" && row.parent_id
+      ? await wpParentRule(db, projectId!, [id, ...children.workpackages], true, String(row.parent_id), by, row.status !== "dropped")
+      : null;
   if (rule) stmts.unshift(...rule.guards);
   if (rule) stmts.push(...rule.stmts);
   // The schedule of the remaining plan is stored in the same batch (spec F4); never refused by strict mode.
@@ -312,21 +314,37 @@ export async function deleteEntity(
 
 /**
  * The parent rule after WPs `ids` go to the trash (`trashed`) or come back: the project's rows in that state, from the
- * parent `parentId` up.
+ * parent `parentId` up. `emptied`: the trashed WP was a live, not dropped sub-WP of `parentId`.
  */
-async function wpParentRule(db: D1Database, projectId: string, ids: string[], trashed: boolean, parentId: string, by: Caller): Promise<ParentRule> {
+async function wpParentRule(
+  db: D1Database,
+  projectId: string,
+  ids: string[],
+  trashed: boolean,
+  parentId: string,
+  by: Caller,
+  emptied = false,
+): Promise<ParentRule> {
   const { results } = await db.prepare("SELECT * FROM workpackage WHERE project_id = ?").bind(projectId).all<WorkpackageRow>();
   const set = new Set(ids);
   const state = results
     .map((w) => (set.has(w.id) ? { ...w, deleted_at: trashed ? "trash" : null } : w))
     .filter((w) => !w.deleted_at || set.has(w.id));
-  return planParentRule(db, projectId, state, [parentId], by);
+  return planParentRule(db, projectId, state, [parentId], by, [], undefined, emptied ? [parentId] : []);
 }
 
-/** scheduleBatch; a failed version guard of the parent rule becomes 409 with the parent that changed meanwhile. */
-async function ruleBatch(db: D1Database, stmts: D1PreparedStatement[], rule: ParentRule | null): Promise<D1Result[]> {
+/**
+ * scheduleBatch; a failed version guard of the parent rule becomes 409 with the parent that changed meanwhile, a failed
+ * gate guard (`gate`) 409 GATE_LOCKED.
+ */
+async function ruleBatch(
+  db: D1Database,
+  stmts: D1PreparedStatement[],
+  rule: ParentRule | null,
+  gate?: { ids: string[]; by: Caller },
+): Promise<D1Result[]> {
   try {
-    return await scheduleBatch(db, stmts);
+    return gate?.ids.length ? await gateGuardedBatch(db, stmts, gate.ids, gate.by) : await scheduleBatch(db, stmts);
   } catch (e) {
     if (!rule || !VERSION_GUARD_FAILED.test(String((e as Error)?.message ?? e))) throw e;
     throw new ConflictError("version conflict", await movedRow(db, rule.read));
@@ -436,6 +454,13 @@ export async function restoreEntity(
     kind === "workpackage" && row.parent_id ? await wpParentRule(db, projectId!, [id, ...children.workpackages], false, String(row.parent_id), by) : null;
   if (rule) stmts.unshift(...rule.guards);
   if (rule) stmts.push(...rule.stmts);
+  // F5: a started WP restored below a gate-locked one is a start there, as when it is created or un-dropped: refused but
+  // for the system and a WP with its own override (pre-check, and a guard first in the batch).
+  const gate =
+    kind === "workpackage" && row.parent_id && row.status !== "dropped" && !row.gate_override_at
+      ? await startGuard(db, by, null, { status: row.status, progress: Number(row.progress ?? 0), parent_id: row.parent_id })
+      : { stmts: [], ids: [] };
+  stmts.unshift(...gate.stmts);
   // Restored entities bring their schedule issues back, stored in the same batch (spec F4).
   if (scheduled)
     stmts.push(
@@ -449,12 +474,12 @@ export async function restoreEntity(
     );
   let res: D1Result[];
   try {
-    res = await ruleBatch(db, stmts, rule);
+    res = await ruleBatch(db, stmts, rule, { ids: gate.ids, by });
   } catch (e) {
     if (slug && /UNIQUE/i.test(String((e as Error)?.message))) throw slugTaken(slug);
     throw e;
   }
-  if (!res[rule?.guards.length ?? 0].meta.changes) {
+  if (!res[gate.stmts.length + (rule?.guards.length ?? 0)].meta.changes) {
     if (scheduled) await storeSchedule(db, projectId!);
     throw new NotFoundError(`${kind} ${id} is not in the trash`);
   }
