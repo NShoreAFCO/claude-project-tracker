@@ -36,45 +36,51 @@ beforeAll(async () => {
 });
 
 describe("reopening a gate-locked parent", () => {
-  it("lets a new sub-work package pass and warns with the parent and the gate", async () => {
+  // Legacy data: a done sub-work package (progress 100) below an unstarted lock root. The reopened sub keeps its
+  // progress, so it counts as started and the root follows it (doing): the write lifts that lock and does not warn.
+  it("lets a new sub-work package pass; the legacy lock it lifts is not reported", async () => {
     const g = await locked();
     const out = await upsertWorkpackage(db, g.pid, { title: "New", parent_id: g.sub }, await agent());
     expect(out.status).toBe("todo");
-    expect(out.warnings.filter((w) => w.code === "PARENT_GATE_LOCKED")).toEqual([
-      expect.objectContaining({ entity_id: g.sub, related_id: g.gate, message: expect.stringMatching(/WP3\.1 .*"Design gate"/) }),
-    ]);
-    // The reopened sub keeps its progress 100, so it counts as started: the legacy todo root above it follows (doing).
+    expect(out.warnings.map((w) => [w.code, w.entity_id])).toEqual([["PARENT_REOPENED", g.sub]]);
     expect((await row(g.sub)).status).toBe("todo");
     expect((await row(g.top)).status).toBe("doing");
+    expect((await gateLockedWpIds(db, g.pid)).size).toBe(0);
   });
 
   it("does the same in apply_changes", async () => {
     const g = await locked();
     const out = await applyChanges(db, g.pid, [{ op: "wp", title: "New", parent_id: g.sub, description_md: "d" }], await agent());
-    expect(out.warnings).toEqual([
-      expect.objectContaining({ code: "PARENT_REOPENED", entity_id: g.sub, op: 0 }),
-      expect.objectContaining({ code: "PARENT_GATE_LOCKED", entity_id: g.sub, related_id: g.gate, op: 0 }),
-    ]);
+    expect(out.warnings).toEqual([expect.objectContaining({ code: "PARENT_REOPENED", entity_id: g.sub, op: 0 })]);
     expect((await row(g.sub)).status).toBe("todo");
+    expect((await gateLockedWpIds(db, g.pid)).size).toBe(0);
   });
 
-  it("warns on a move below a locked parent, over REST and in apply_changes", async () => {
+  it("does the same on a move below the parent, over REST and in apply_changes", async () => {
     const g = await locked();
     const loose = (await add(g.pid)).id;
     const out = await upsertWorkpackage(db, g.pid, { id: loose, parent_id: g.sub }, await agent());
-    expect(out.warnings.map((w) => [w.code, w.entity_id])).toEqual([
-      ["PARENT_REOPENED", g.sub],
-      ["PARENT_GATE_LOCKED", g.sub],
-    ]);
+    expect(out.warnings.map((w) => [w.code, w.entity_id])).toEqual([["PARENT_REOPENED", g.sub]]);
     expect((await row(g.sub)).status).toBe("todo");
+    expect((await gateLockedWpIds(db, g.pid)).size).toBe(0);
     const h = await locked();
     const other = (await add(h.pid)).id;
     const res = await applyChanges(db, h.pid, [{ op: "wp", id: other, parent_id: h.sub }], await agent());
-    expect(res.warnings!.map((w) => [w.code, w.entity_id, (w as { op: number }).op])).toEqual([
-      ["PARENT_REOPENED", h.sub, 0],
-      ["PARENT_GATE_LOCKED", h.sub, 0],
-    ]);
+    expect(res.warnings!.map((w) => [w.code, w.entity_id, (w as { op: number }).op])).toEqual([["PARENT_REOPENED", h.sub, 0]]);
     expect((await row(h.sub)).status).toBe("todo");
+    expect((await gateLockedWpIds(db, h.pid)).size).toBe(0);
+  });
+
+  it("warns when the reopened parent is still locked after the write", async () => {
+    const g = await locked();
+    // A reopened sub without progress of its own (not started) leaves the lock in place.
+    await db.prepare("UPDATE workpackage SET progress = 0 WHERE id = ?").bind(g.sub).run();
+    const out = await upsertWorkpackage(db, g.pid, { title: "New", parent_id: g.sub }, await agent());
+    expect(out.warnings).toEqual([
+      expect.objectContaining({ code: "PARENT_REOPENED", entity_id: g.sub }),
+      expect.objectContaining({ code: "PARENT_GATE_LOCKED", entity_id: g.sub, related_id: g.gate, message: expect.stringMatching(/WP3\.1 .*"Design gate"/) }),
+    ]);
+    expect([(await row(g.top)).status, (await gateLockedWpIds(db, g.pid)).has(g.sub)]).toEqual(["todo", true]);
   });
 
   it("keeps the lock on the written work package itself", async () => {

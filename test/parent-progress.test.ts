@@ -40,7 +40,8 @@ describe("a parent takes no progress value", () => {
     await log(pid, parent, { note: true });
     await log(pid, parent, { effort_pd: 1 });
     const w = (await row(parent))!;
-    expect([w.status, w.progress, w.effort_actual_pd]).toEqual(["doing", 0, 1]);
+    // A log without progress starts no parent: its status follows its sub-work packages (none started: todo).
+    expect([w.status, w.progress, w.effort_actual_pd]).toEqual(["todo", 0, 1]);
   });
 
   it("refuses an update that changes the value, over REST too; the stored value and done pass", async () => {

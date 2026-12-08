@@ -1,15 +1,15 @@
 // A todo or doing parent follows its sub-work packages: doing while one of them is started, else todo.
 import { env } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { installTestKeys, testCaller } from "./helpers";
 import { createProject } from "../src/data/projects";
 import { upsertWorkpackage } from "../src/data/workpackages";
 import { upsertMilestone } from "../src/data/milestones";
-import { applyChanges } from "../src/data/apply-changes";
-import { logProgress } from "../src/data/logs";
+import { applyChanges, setAfterPlanForTesting } from "../src/data/apply-changes";
+import { logProgress, setBeforeProgressWriteForTesting } from "../src/data/logs";
 import { deleteEntity, restoreEntity } from "../src/data/entities";
 import { moveWorkpackages } from "../src/data/rules";
-import { gateLockedWpIds, overrideGateLock } from "../src/data/gates";
+import { gateLockedWpIds, overrideGateLock, type GateRef } from "../src/data/gates";
 import { setAfterScheduleReadForTesting } from "../src/data/schedule";
 import { mcpCaller, userCaller } from "../src/auth/caller";
 import { ensureUserPerson } from "../src/data/persons";
@@ -19,6 +19,8 @@ const db = env.DB;
 const A = testCaller({ actor: "test" }); // system channel
 let n = 0;
 let EDITOR: Caller;
+let ADMIN: Caller;
+const ADMIN_EMAIL = "parent-status-admin@example.com";
 
 const project = async () => (await createProject(db, { title: `Parent status ${++n}`, owner: "Owner" }, A)).id;
 const add = async (pid: string, input: Record<string, unknown> = {}, by: Caller = A) =>
@@ -44,6 +46,9 @@ beforeAll(async () => {
   const p = await ensureUserPerson(db, "parent-status-editor@example.com");
   await db.prepare("UPDATE person SET access_role = 'editor' WHERE id = ?").bind(p.id).run();
   EDITOR = await userCaller(db, "parent-status-editor@example.com");
+  const admin = await ensureUserPerson(db, ADMIN_EMAIL);
+  await db.prepare("UPDATE person SET access_role = 'admin' WHERE id = ?").bind(admin.id).run();
+  ADMIN = await userCaller(db, ADMIN_EMAIL);
 });
 
 describe("parent status over REST and MCP tools", () => {
@@ -287,5 +292,289 @@ describe("the gate lock does not depend on the parent's status", () => {
     await set(g.pid, g.b, { status: "waiting" });
     expect(await statuses(g.top)).toEqual(["doing"]);
     expect((await gateLockedWpIds(db, g.pid)).size).toBe(0);
+  });
+});
+
+/** top > x (progress 30), y (todo); x then dropped or trashed (`how`), and a gate locks top unless `gate` is false. */
+async function startedAway(how: "drop" | "trash", gate = true) {
+  const pid = await project();
+  const required = (await add(pid)).id;
+  const top = (await add(pid)).id;
+  const x = (await add(pid, { parent_id: top })).id;
+  const y = (await add(pid, { parent_id: top })).id;
+  await logProgress(db, { project_id: pid, workpackage_id: x, summary: "w", progress: 30 }, A);
+  if (how === "drop") await set(pid, x, { status: "dropped", drop_reason: "later" });
+  else await deleteEntity(db, "workpackage", x, A);
+  const addGate = () => upsertMilestone(db, pid, { title: "Gate", gate: true, requires: [required], unlocks: [top] }, A);
+  if (gate) await addGate();
+  return { pid, top, x, y, addGate };
+}
+
+describe("started work coming back below a gate lock", () => {
+  afterEach(() => setAfterScheduleReadForTesting(null));
+
+  it("un-dropping a started sub-work package is refused over REST, MCP and apply_changes; an unstarted one passes", async () => {
+    const g = await startedAway("drop");
+    expect(await statuses(g.top)).toEqual(["todo"]);
+    expect((await gateLockedWpIds(db, g.pid)).has(g.y)).toBe(true);
+    const bot = await agent();
+    await expect(set(g.pid, g.x, { status: "todo" }, bot)).rejects.toMatchObject(gateLocked);
+    await expect(set(g.pid, g.x, { status: "waiting", waiting_reason: "later" }, EDITOR)).rejects.toMatchObject(gateLocked);
+    await expect(applyChanges(db, g.pid, [{ op: "wp", id: g.x, status: "todo" }], bot)).rejects.toMatchObject({
+      failed: { index: 0, code: "GATE_LOCKED" },
+    });
+    expect(await statuses(g.top, g.x)).toEqual(["todo", "dropped"]);
+    await set(g.pid, g.y, { status: "dropped", drop_reason: "later" });
+    await set(g.pid, g.y, { status: "todo" }, bot);
+    expect(await statuses(g.top, g.y)).toEqual(["todo", "todo"]);
+    const locks = await gateLockedWpIds(db, g.pid);
+    expect([locks.has(g.top), locks.has(g.y)]).toEqual([true, true]);
+  });
+
+  it("lets a sub-work package with its own override come back, and the lock above it stays", async () => {
+    const g = await startedAway("drop");
+    await overrideGateLock(db, g.x, "customer demo", EDITOR);
+    await applyChanges(db, g.pid, [{ op: "wp", id: g.x, status: "todo" }], await agent());
+    expect(await statuses(g.top, g.x)).toEqual(["doing", "todo"]);
+    const locks = await gateLockedWpIds(db, g.pid);
+    expect([locks.has(g.top), locks.has(g.x), locks.has(g.y)]).toEqual([true, false, true]);
+  });
+
+  it("refuses an un-drop when the lock is recorded between read and write, over REST and in apply_changes", async () => {
+    const bot = await agent();
+    const g = await startedAway("drop", false);
+    setAfterScheduleReadForTesting(async () => {
+      setAfterScheduleReadForTesting(null);
+      await g.addGate();
+    });
+    await expect(set(g.pid, g.x, { status: "todo" }, bot)).rejects.toMatchObject(gateLocked);
+    expect(await statuses(g.top, g.x)).toEqual(["todo", "dropped"]);
+    const h = await startedAway("drop", false);
+    setAfterScheduleReadForTesting(async () => {
+      setAfterScheduleReadForTesting(null);
+      await h.addGate();
+    });
+    await expect(applyChanges(db, h.pid, [{ op: "wp", id: h.x, status: "todo" }], bot)).rejects.toMatchObject({
+      failed: { index: 0, code: "GATE_LOCKED" },
+    });
+    expect(await statuses(h.top, h.x)).toEqual(["todo", "dropped"]);
+  });
+
+  it("refuses restoring a started sub-work package for a person, also with the lock recorded between read and write", async () => {
+    const g = await startedAway("trash");
+    expect(await statuses(g.top)).toEqual(["todo"]);
+    await expect(restoreEntity(db, "workpackage", g.x, ADMIN)).rejects.toMatchObject(gateLocked);
+    expect((await row(g.x)).deleted_at).not.toBeNull();
+    const h = await startedAway("trash", false);
+    setAfterScheduleReadForTesting(async () => {
+      setAfterScheduleReadForTesting(null);
+      await h.addGate();
+    });
+    await expect(restoreEntity(db, "workpackage", h.x, ADMIN)).rejects.toMatchObject(gateLocked);
+    expect([(await row(h.x)).deleted_at !== null, ...(await statuses(h.top))]).toEqual([true, "todo"]);
+    // without a lock (and for the system channel) the restore passes and the parent follows
+    const k = await startedAway("trash", false);
+    await restoreEntity(db, "workpackage", k.x, ADMIN);
+    expect(await statuses(k.top)).toEqual(["doing"]);
+    await restoreEntity(db, "workpackage", g.x, A);
+    expect(await statuses(g.top)).toEqual(["doing"]);
+  });
+});
+
+describe("a parent that loses its last live sub-work package", () => {
+  /** lockedRoot with a overridden and started (top doing through it) and b dropped. */
+  async function overriddenOnly() {
+    const g = await lockedRoot();
+    await overrideGateLock(db, g.a, "customer demo", EDITOR);
+    await set(g.pid, g.a, { status: "doing" }, EDITOR);
+    await set(g.pid, g.b, { status: "dropped", drop_reason: "no" }, await agent());
+    expect(await statuses(g.top)).toEqual(["doing"]);
+    return g;
+  }
+  const stillLocked = async (g: { pid: string; top: string }) => {
+    expect(await statuses(g.top)).toEqual(["todo"]);
+    expect((await gateLockedWpIds(db, g.pid)).has(g.top)).toBe(true);
+    const bot = await agent();
+    await expect(set(g.pid, g.top, { status: "done" }, bot)).rejects.toMatchObject(gateLocked);
+    await expect(add(g.pid, { parent_id: g.top, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
+  };
+
+  it("goes todo and stays locked when the overridden one is moved out, dropped, deleted or moved away", async () => {
+    const bot = await agent();
+    const moved = await overriddenOnly();
+    await set(moved.pid, moved.a, { parent_id: null }, bot);
+    await stillLocked(moved);
+    const dropped = await overriddenOnly();
+    await set(dropped.pid, dropped.a, { status: "dropped", drop_reason: "no" }, bot);
+    await stillLocked(dropped);
+    const deleted = await overriddenOnly();
+    await deleteEntity(db, "workpackage", deleted.a, bot);
+    await stillLocked(deleted);
+    const away = await overriddenOnly();
+    await moveWorkpackages(db, away.pid, await project(), [away.a], bot);
+    await stillLocked(away);
+  });
+
+  it("does the same in one apply_changes call: the start after it is refused", async () => {
+    const g = await lockedRoot();
+    await overrideGateLock(db, g.a, "customer demo", EDITOR);
+    await set(g.pid, g.a, { status: "doing" }, EDITOR);
+    const bot = await agent();
+    await expect(
+      applyChanges(
+        db,
+        g.pid,
+        [
+          { op: "wp", id: g.b, status: "dropped", drop_reason: "no" },
+          { op: "wp", id: g.a, parent_id: null },
+          { op: "wp", id: g.top, status: "done" },
+        ],
+        bot,
+      ),
+    ).rejects.toMatchObject({ failed: { index: 2, code: "GATE_LOCKED" } });
+    await applyChanges(db, g.pid, [{ op: "wp", id: g.b, status: "dropped", drop_reason: "no" }, { op: "wp", id: g.a, parent_id: null }], bot);
+    await stillLocked(g);
+  });
+
+  it("keeps doing when it has progress of its own, and a todo one stays todo", async () => {
+    const pid = await project();
+    const p = (await add(pid)).id;
+    const c = (await add(pid, { parent_id: p, status: "doing" })).id;
+    await db.prepare("UPDATE workpackage SET progress = 10 WHERE id = ?").bind(p).run();
+    await set(pid, c, { status: "dropped", drop_reason: "no" });
+    expect(await statuses(p)).toEqual(["doing"]);
+    const q = (await add(pid)).id;
+    const d = (await add(pid, { parent_id: q })).id;
+    await deleteEntity(db, "workpackage", d, A);
+    expect(await statuses(q)).toEqual(["todo"]);
+  });
+});
+
+describe("log_progress on a parent", () => {
+  afterEach(() => setBeforeProgressWriteForTesting(null));
+
+  it("a log without progress starts nothing on a parent; on a leaf it still does", async () => {
+    const t = await tree();
+    await logProgress(db, { project_id: t.pid, workpackage_id: t.sub, summary: "planning notes" }, A);
+    expect(await statuses(t.top, t.sub, t.a, t.b)).toEqual(["todo", "todo", "todo", "todo"]);
+    expect((await row(t.sub)).actual_start).toBeNull();
+    await logProgress(db, { project_id: t.pid, workpackage_id: t.a, summary: "work" }, A);
+    expect(await statuses(t.top, t.sub, t.a)).toEqual(["doing", "doing", "doing"]);
+  });
+
+  it("is version-guarded on the logged work package even when no parent changes", async () => {
+    const t = await tree();
+    await set(t.pid, t.a, { status: "doing" });
+    setBeforeProgressWriteForTesting(async () => {
+      setBeforeProgressWriteForTesting(null);
+      await db.prepare("UPDATE workpackage SET version = version + 1 WHERE id = ?").bind(t.a).run();
+    });
+    await expect(logProgress(db, { project_id: t.pid, workpackage_id: t.a, summary: "w", progress: 40 }, A)).rejects.toMatchObject({
+      status: 409,
+      current: { id: t.a },
+    });
+    expect((await row(t.a)).progress).toBe(0);
+  });
+});
+
+describe("unblocking a gate-locked parent", () => {
+  it("passes when its doing comes only from overridden work, and the lock stays (REST and apply_changes)", async () => {
+    const g = await lockedRoot();
+    await overrideGateLock(db, g.a, "customer demo", EDITOR);
+    await set(g.pid, g.a, { status: "doing" }, EDITOR);
+    const bot = await agent();
+    await set(g.pid, g.top, { status: "blocked", blocked_by: "ext:supplier" }, bot);
+    const out = await set(g.pid, g.top, { status: "todo" }, bot);
+    expect([out.status, out.warnings.map((w) => w.code)]).toEqual(["doing", ["PARENT_STATUS"]]);
+    expect((await gateLockedWpIds(db, g.pid)).has(g.b)).toBe(true);
+    await set(g.pid, g.top, { status: "waiting", waiting_reason: "later" }, bot);
+    await applyChanges(db, g.pid, [{ op: "wp", id: g.top, status: "doing" }], bot);
+    expect(await statuses(g.top)).toEqual(["doing"]);
+    const locks = await gateLockedWpIds(db, g.pid);
+    expect([locks.has(g.top), locks.has(g.b)]).toEqual([true, true]);
+  });
+
+  it("is refused when started work below it counts, as that would lift the lock", async () => {
+    const pid = await project();
+    const required = (await add(pid)).id;
+    const top = (await add(pid)).id;
+    const a = (await add(pid, { parent_id: top })).id;
+    await add(pid, { parent_id: top });
+    await set(pid, a, { status: "doing" });
+    await set(pid, top, { status: "blocked", blocked_by: "ext:supplier" });
+    await upsertMilestone(db, pid, { title: "Gate", gate: true, requires: [required], unlocks: [top] }, A);
+    expect((await gateLockedWpIds(db, pid)).has(top)).toBe(true);
+    const bot = await agent();
+    await expect(set(pid, top, { status: "todo" }, bot)).rejects.toMatchObject(gateLocked);
+    await expect(applyChanges(db, pid, [{ op: "wp", id: top, status: "doing" }], bot)).rejects.toMatchObject({
+      failed: { code: "GATE_LOCKED" },
+    });
+    expect(await statuses(top)).toEqual(["blocked"]);
+  });
+});
+
+describe("lock shapes: the SQL lock and the apply_changes overlay agree", () => {
+  /** The overlay's locks of a harmless apply_changes call, compared with gateLockedWpIds. */
+  async function parity(pid: string, touch: string): Promise<Map<string, GateRef>> {
+    let overlay = new Map<string, GateRef[]>();
+    setAfterPlanForTesting((l) => (overlay = l));
+    try {
+      await applyChanges(db, pid, [{ op: "wp", id: touch, description_md: `parity ${++n}` }], A);
+    } finally {
+      setAfterPlanForTesting(null);
+    }
+    const sql = await gateLockedWpIds(db, pid);
+    expect([...overlay.keys()].sort()).toEqual([...sql.keys()].sort());
+    return sql;
+  }
+
+  it("an override deeper down keeps the root and the middle work package locked", async () => {
+    const pid = await project();
+    const required = (await add(pid)).id;
+    const r = (await add(pid)).id;
+    const m = (await add(pid, { parent_id: r })).id;
+    const c = (await add(pid, { parent_id: m })).id;
+    const d = (await add(pid, { parent_id: m })).id;
+    const b = (await add(pid, { parent_id: r })).id;
+    await upsertMilestone(db, pid, { title: "Gate", gate: true, requires: [required], unlocks: [r] }, A);
+    await overrideGateLock(db, c, "customer demo", EDITOR);
+    await set(pid, c, { status: "doing" }, EDITOR);
+    expect(await statuses(r, m)).toEqual(["doing", "doing"]);
+    const locks = await parity(pid, required);
+    expect([r, m, c, d, b].map((id) => locks.has(id))).toEqual([true, true, false, true, true]);
+    const bot = await agent();
+    await expect(set(pid, d, { status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
+    await expect(applyChanges(db, pid, [{ op: "wp", id: b, status: "doing" }], bot)).rejects.toMatchObject({ failed: { code: "GATE_LOCKED" } });
+  });
+
+  it("an overridden middle work package with a started sub-work package keeps the root locked", async () => {
+    const pid = await project();
+    const required = (await add(pid)).id;
+    const r = (await add(pid)).id;
+    const m = (await add(pid, { parent_id: r })).id;
+    const gc = (await add(pid, { parent_id: m })).id;
+    const b = (await add(pid, { parent_id: r })).id;
+    await upsertMilestone(db, pid, { title: "Gate", gate: true, requires: [required], unlocks: [r] }, A);
+    await overrideGateLock(db, m, "customer demo", EDITOR);
+    const bot = await agent();
+    await set(pid, gc, { status: "doing" }, bot);
+    expect(await statuses(r, m, gc)).toEqual(["doing", "doing", "doing"]);
+    const locks = await parity(pid, required);
+    expect([r, m, gc, b].map((id) => locks.has(id))).toEqual([true, false, false, true]);
+    await expect(applyChanges(db, pid, [{ op: "wp", id: b, status: "doing" }], bot)).rejects.toMatchObject({ failed: { code: "GATE_LOCKED" } });
+    await expect(set(pid, b, { status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
+  });
+
+  it("agree on dropped, trashed and moved-out started work", async () => {
+    const dropped = await startedAway("drop");
+    expect((await parity(dropped.pid, dropped.y)).has(dropped.top)).toBe(true);
+    const trashed = await startedAway("trash");
+    expect((await parity(trashed.pid, trashed.y)).has(trashed.top)).toBe(true);
+    const g = await lockedRoot();
+    await overrideGateLock(db, g.a, "customer demo", EDITOR);
+    await set(g.pid, g.a, { status: "doing" }, EDITOR);
+    await set(g.pid, g.b, { status: "dropped", drop_reason: "no" });
+    await set(g.pid, g.a, { parent_id: null });
+    expect((await parity(g.pid, g.a)).has(g.top)).toBe(true);
   });
 });
