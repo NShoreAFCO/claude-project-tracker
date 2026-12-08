@@ -54,7 +54,9 @@ describe("get_briefing", () => {
     const { p } = await build("Brief full");
     const t = await text({ project_id: p.id });
     expect(t).toContain("# Brief full");
-    expect(t).toContain("1 doing");
+    // Top follows its started sub-WP to doing
+    expect(t).toContain("1 todo, 2 doing");
+    expect(t).toContain("WP3 Top | doing");
     expect(t).toContain("WP3.1 Doing one");
     expect(t).not.toContain("Todo one");
     expect(t).toContain("Milestone: Alpha");

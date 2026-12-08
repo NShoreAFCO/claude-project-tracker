@@ -36,7 +36,8 @@ async function build() {
   const top = await w({ title: "Top", code: "WP3" });
   const c1 = await w({ title: "C1", code: "WP3.1", parent_id: top.id, status: "doing" });
   await w({ title: "C2", code: "WP3.2", parent_id: top.id });
-  await w({ title: "G1", code: "T01", parent_id: c1.id });
+  // started, so C1 (now a parent) and Top stay doing by the parent rule
+  await w({ title: "G1", code: "T01", parent_id: c1.id, status: "doing" });
   return { p, top, c1 };
 }
 
@@ -67,7 +68,7 @@ describe("get_project default and wp views", () => {
     const r = await call("get_project", { id: p.id, wp: top.id, depth: 2 });
     expect(r.children.map((c: any) => [c.code, c.depth])).toEqual([["WP3.1", 1], ["T01", 2], ["WP3.2", 1]]);
     const f = await call("get_project", { id: p.id, wp: "WP3", depth: 2, status: ["doing"] });
-    expect(f.children.map((c: any) => c.code)).toEqual(["WP3.1"]);
+    expect(f.children.map((c: any) => c.code)).toEqual(["WP3.1", "T01"]);
     const leaf = await call("get_project", { id: p.id, wp: "T01" });
     expect(leaf.children).toBeUndefined();
   });

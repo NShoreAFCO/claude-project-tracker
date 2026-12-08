@@ -48,7 +48,8 @@ describe("done with open sub-work packages", () => {
     });
     expect(res.status).toBe(409);
     expect(((await res.json()) as any).current.code).toBe("OPEN_SUBWPS");
-    expect((await row(top))!.status).toBe("todo");
+    // doing: the reopened sub-work package keeps its progress, so it counts as started
+    expect((await row(top))!.status).toBe("doing");
 
     await set(pid, task, { status: "done" });
     await set(pid, sub, { status: "done" });
@@ -82,9 +83,13 @@ describe("open work below a done work package", () => {
     const before = (await row(top))!;
     const out = await add(pid, { code: "T01", parent_id: sub });
     expect(out.warnings.filter((w) => w.code === "PARENT_REOPENED").map((w) => w.entity_id)).toEqual([sub, top]);
-    for (const id of [sub, top]) {
+    // reopened by the parent rule: sub has only the new unstarted task (todo), top has sub at 100 % (doing)
+    for (const [id, status] of [
+      [sub, "todo"],
+      [top, "doing"],
+    ]) {
       const w = (await row(id))!;
-      expect([w.status, w.progress, w.actual_end]).toEqual(["doing", 100, null]);
+      expect([w.status, w.progress, w.actual_end]).toEqual([status, 100, null]);
     }
     expect((await row(top))!.version).toBe(before.version + 1);
     const events = await listEvents(db, { project_id: pid });
@@ -100,7 +105,7 @@ describe("open work below a done work package", () => {
       .run();
     await add(pid, { parent_id: top });
     const w = (await row(top))!;
-    expect([w.status, w.verification, w.verified_by, w.verified_at]).toEqual(["doing", "review", null, null]);
+    expect([w.status, w.verification, w.verified_by, w.verified_at]).toEqual(["todo", "review", null, null]);
   });
 
   it("reopens on a reopened child and on a moved one, not on a done child", async () => {
@@ -115,7 +120,8 @@ describe("open work below a done work package", () => {
     const loose = (await add(pid, {})).id;
     const moved = await set(pid, loose, { parent_id: other });
     expect(moved.warnings.map((w) => w.code)).toContain("PARENT_REOPENED");
-    expect((await row(other))!.status).toBe("doing");
+    // the moved child is not started, so the reopened parent is todo
+    expect((await row(other))!.status).toBe("todo");
   });
 
   it("is refused below a dropped work package", async () => {
