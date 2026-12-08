@@ -5,21 +5,22 @@
 export const GUIDE_MAX = 3000;
 
 const structure = `# Structuring a project
-- WP1 Project management and WP2 Research always exist and are never gated. Add content WPs (WP3 to WP5) only as needed (usually two or three), no placeholders.
-- Each content WP holds x.1 Planning, x.2 Review, then x.3, x.4 ... objective sub-WPs. Tasks T01..Tnn are numbered continuously over the whole project and always sit under a sub-WP, never directly under a top-level WP.
-- Always fill \`code\` (max 12 characters: letters, digits, dot, hyphen): WP3, WP3.2, T07. parent_id must match the level the code implies (WP3.2 under WP3, a task under its sub-WP; never WP3.2 under WP4).
-- Create the whole planned structure when the project is created: WP1, WP2, content WPs, Planning/Review/objective sub-WPs, tasks, milestones, gates with requires/unlocks. For a burst use apply_changes (get_guide batch).
-- A new project: owner defaults to you; fill sponsor and decision_maker when known; fill objectives_md, scope_in_md, scope_out_md and success_criteria_md only when the user stated them (ask, do not invent). Status active needs an owner: without owner and status the project starts as idea with a warning.
+- WP1 Project management and WP2 Research always exist and are never gated. Add content WPs (WP3 to WP5) only as needed, usually two or three, no placeholders.
+- Each content WP holds x.1 Planning, x.2 Review, then x.3, x.4 ... objective sub-WPs. Tasks T01..Tnn are numbered across the project and always sit under a sub-WP, never directly under a top-level WP.
+- Always fill \`code\` (max 12 characters: letters, digits, dot, hyphen): WP3, WP3.2, T07. parent_id must match the code (WP3.2 under WP3, never under WP4).
+- Create the whole planned structure with the project: WPs, sub-WPs, tasks, milestones, gates with requires/unlocks. Use apply_changes (get_guide batch).
+- A new project: owner defaults to you; fill sponsor and decision_maker when known; fill objectives_md, scope_in_md, scope_out_md and success_criteria_md only when the user stated them (ask, do not invent). Status active needs an owner: without owner and status it starts as idea with a warning.
 
 ## Dates
-- A WP starts after every WP in depends_on has ended, and a WP unlocked by a gate starts after the gate's due date (use the later one), unless the user expressly overrides; then report the override.
-- Writes return schedule issues in \`warnings\` (start before a predecessor ends or before the gate is due, a milestone due before a required WP ends). Fix them, or tell the user when the conflict is intended. In a schedule_strict project a write that adds issues fails with SCHEDULE_STRICT.
+- A WP starts after every WP in depends_on has ended and after the due date of a gate that unlocks it, unless the user expressly overrides; then report the override.
+- Writes return schedule issues in \`warnings\` (start before a predecessor ends or the gate is due, milestone due before a required WP ends). Fix them, or tell the user a conflict is intended. In a schedule_strict project adding issues fails (SCHEDULE_STRICT).
 
 ## Status and details
-- blocked only for a real blocker (blocked_by wp:<id>, ms:<id> or ext:<text>; blocked_since defaults to today); waiting for a deliberate deferral (waiting_reason); dropped needs drop_reason. A todo WP whose progress rises above 0 becomes doing unless you set status in the same call.
-- done is refused while a sub-WP is open (OPEN_SUBWPS); open work below a done WP sets it to doing (PARENT_REOPENED), below a dropped one it is refused.
-- When you create a WP fill deliverable and acceptance_criteria_md and choose verification (get_guide verification). Set owner when someone other than the project owner is responsible; priority_stakeholders lists persons to keep informed.
-- create_baseline snapshots all start/end and due dates; get_project then reports baseline_start, baseline_end and slip_days (current end minus baseline end) per WP and milestone against the latest baseline.
+- blocked only for a real blocker (blocked_by wp:<id>, ms:<id> or ext:<text>; blocked_since defaults to today); waiting for a deliberate deferral (waiting_reason); dropped needs drop_reason. A todo WP whose progress rises above 0 becomes doing unless the call sets status.
+- A WP with sub-WPs has calculated progress: set none on it (PARENT_PROGRESS) or on a dropped WP (WP_DROPPED). done is refused while a sub-WP is open (OPEN_SUBWPS); dropped drops the open ones too.
+- Reactivating a done or dropped WP sets closed parents to doing (PARENT_REOPENED), gate-locked ones too (PARENT_GATE_LOCKED: tell the user). So does open work created or moved below a done WP; below a dropped one it is refused.
+- When you create a WP fill deliverable and acceptance_criteria_md and choose verification (get_guide verification). Set owner when it is not the project owner; priority_stakeholders lists persons to keep informed.
+- create_baseline snapshots all start/end and due dates; get_project then reports baseline_start, baseline_end and slip_days (end minus baseline end) against the latest one.
 - Keep one HANDOFF.md per project folder (done, open points, next step).
 - Give every task you create a short description_md (2–5 lines): what it produces, how it is checked, and the path or link of the local document it works from. People read it in the task's pop-out; get_project summary and outline leave it out.
 - Attach a context document to a task (write_context) only for real material such as a spec, test plan or notes, not to repeat the description.`;
