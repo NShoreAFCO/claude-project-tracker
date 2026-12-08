@@ -17,7 +17,7 @@ import {
   parseJsonArray,
   type Diff,
 } from "./util";
-import { gateLockedError, gateLockedSql, gatesEnforced, lockingGates } from "./gates";
+import { gateLockedError, gateLockedSql, gatesEnforced, lockingGates, type GateRef } from "./gates";
 import { resolvePersonRef } from "./persons";
 import { isAgent } from "../auth/caller";
 import { requireAction } from "../auth/permissions";
@@ -271,8 +271,25 @@ export const childrenDropped = (wp: Pick<WorkpackageRow, "id" | "code" | "title"
   message: `${dropped.length} open sub-work package${dropped.length === 1 ? "" : "s"} below ${wpLabel(wp)} dropped with it: ${wpNames(dropped)}.`,
 });
 
+/** An ancestor that was reopened although a gate locks it: the lock stops starting work, not this reopen. */
+export type ParentGateLocked = {
+  code: "PARENT_GATE_LOCKED";
+  entity: "workpackage";
+  entity_id: string;
+  related_id: string;
+  message: string;
+};
+
+export const parentGateLocked = (wp: Pick<WorkpackageRow, "id" | "code" | "title">, gates: GateRef[]): ParentGateLocked => ({
+  code: "PARENT_GATE_LOCKED",
+  entity: "workpackage",
+  entity_id: wp.id,
+  related_id: gates[0].milestone_id,
+  message: `${wpLabel(wp)} is locked by gate ${gates.map((g) => `"${g.title}" (${g.milestone_id})`).join(", ")} and was reopened (doing) all the same: tell the user.`,
+});
+
 /** What a write reports about the status changes the server made on other work packages. */
-export type StatusWarning = ParentReopened | ChildrenDropped;
+export type StatusWarning = ParentReopened | ChildrenDropped | ParentGateLocked;
 
 /** 409 for marking `wp` done while work below it is open. */
 export function openSubWpsError(wp: Pick<WorkpackageRow, "code" | "title">, open: TreeRow[]): TransitionError {

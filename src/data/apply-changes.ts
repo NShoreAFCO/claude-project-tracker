@@ -48,6 +48,7 @@ import {
   childrenDropped,
   openDescendants,
   openSubWpsError,
+  parentGateLocked,
   type StatusWarning,
   isClosedProjectStatus,
   isOpenWpStatus,
@@ -474,22 +475,22 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
   }
 
   /** Reopens the ancestors of `child` (its state after op `i`) that the change asks for, on the overlay and as statements. */
-  function reopenParents(
-    i: number,
-    before: Wp | null,
-    child: WorkpackageRow,
-  ): { stmts: D1PreparedStatement[]; gateIds: string[] } {
-    const out = { stmts: [] as D1PreparedStatement[], gateIds: [] as string[] };
-    for (const parent of ancestorsToReopen(wps, before, child, () => openDescendants(wps.values(), child.id).length > 0)) {
-      if (closed) throw projectClosedError(projectId, project!.status);
-      const gate = startGuardPlan(parent, { status: "doing" });
+  function reopenParents(i: number, before: Wp | null, child: WorkpackageRow): D1PreparedStatement[] {
+    const parents = ancestorsToReopen(wps, before, child, () => openDescendants(wps.values(), child.id).length > 0);
+    if (!parents.length) return [];
+    if (closed) throw projectClosedError(projectId, project!.status);
+    // A gate lock does not stop reopening a parent (it only warns). Read before any of them is reopened.
+    const locked = by.channel === "system" ? new Map<string, GateRef[]>() : locks().by;
+    const stmts: D1PreparedStatement[] = [];
+    for (const parent of parents) {
       const plan = planReopen(db, projectId, parent, child, by, now());
-      out.stmts.push(...gate.stmts, ...plan.stmts);
-      out.gateIds.push(...gate.ids);
+      stmts.push(...plan.stmts);
       serverChanged(i, parent, plan.after);
       statusWarnings.push({ op: i, ...plan.warning });
+      const gates = locked.get(parent.id);
+      if (gates) statusWarnings.push({ op: i, ...parentGateLocked(parent, gates) });
     }
-    return out;
+    return stmts;
   }
 
   /** Puts a status change the server made for op `i` on the overlay. */
@@ -640,11 +641,10 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
       };
       wps.set(existing.id, after);
       const dropped = changed.includes("status") && after.status === "dropped" ? dropChildren(i, after) : [];
-      const parents =
-        changed.includes("status") || changed.includes("parent_id") ? reopenParents(i, existing, after) : { stmts: [], gateIds: [] };
+      const parents = changed.includes("status") || changed.includes("parent_id") ? reopenParents(i, existing, after) : [];
       return {
-        ...base, changed: true, stmts: [...stmts, ...dropped, ...parents.stmts], gateIds: [...gateGuard.ids, ...parents.gateIds],
-        reopensOrCreates: reopening || parents.stmts.length > 0, dependsChanged: "depends_on" in diff,
+        ...base, changed: true, stmts: [...stmts, ...dropped, ...parents], gateIds: gateGuard.ids,
+        reopensOrCreates: reopening || parents.length > 0, dependsChanged: "depends_on" in diff,
         line: ackLine(after as unknown as Obj, opArgs, existing as unknown as Obj),
       };
     }
@@ -702,8 +702,8 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     if (key) opKeys.set(key, [...new Set([...(opKeys.get(key) ?? []), id])]);
     const parents = reopenParents(i, null, row);
     return {
-      index: i, kind: "wp", key, ref, args: opArgs, id, create: true, changed: true, stmts: [...stmts, ...parents.stmts],
-      gateIds: [...gateGuard.ids, ...parents.gateIds], removalGuard: false,
+      index: i, kind: "wp", key, ref, args: opArgs, id, create: true, changed: true, stmts: [...stmts, ...parents],
+      gateIds: gateGuard.ids, removalGuard: false,
       reopensOrCreates: true, dependsChanged: fields.depends_on !== undefined, line: ackLine(row as unknown as Obj, opArgs),
     };
   }

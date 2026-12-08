@@ -4,7 +4,7 @@ import { activitySet, isSystem, projectActivityStmt, touchProject } from "./acti
 import { dependsOnInput, issuesOf, recomputeScheduleStmts, scheduleBatch, storeSchedule, snapWp, type ScheduleIssue } from "./schedule";
 import { WP_CATEGORIES, checkCategory, checkHuman } from "./categories";
 import { reachStmts } from "./milestones";
-import { gateGuardedBatch, startGuard } from "./gates";
+import { gateGuardedBatch, lockingGates, startGuard } from "./gates";
 import { personOuts, personRefInput, personRefOut, resolvePersonRef } from "./persons";
 import {
   CLOSED_PROJECT_STATUSES,
@@ -20,6 +20,7 @@ import {
   isParentWp,
   openDescendants,
   openSubWpsError,
+  parentGateLocked,
   parentProgressError,
   parseBlockedBy,
   projectClosedError,
@@ -28,6 +29,7 @@ import {
   wpLabel,
   type BlockedRef,
   type ChildrenDropped,
+  type ParentGateLocked,
   type ParentReopened,
   type StatusWarning,
 } from "./rules";
@@ -584,7 +586,7 @@ export async function upsertWorkpackage(
           ...reachStmts(db, projectId, by),
           ...schedule.stmts,
         ],
-        [...gateGuard.ids, ...reopen.gateIds],
+        gateGuard.ids,
         by,
       ),
     ).catch(async (e) => {
@@ -693,7 +695,7 @@ export async function upsertWorkpackage(
         ...reachStmts(db, projectId, by),
         ...schedule.stmts,
       ],
-      [...gateGuard.ids, ...reopen.gateIds],
+      gateGuard.ids,
       by,
     ),
   ).catch((e) => {
@@ -721,21 +723,20 @@ function planCascade(db: D1Database, projectId: string, all: WorkpackageRow[], r
   };
 }
 
-type Reopens = { guards: D1PreparedStatement[];gateIds: string[]; stmts: D1PreparedStatement[]; warnings: ParentReopened[] };
-const NO_REOPENS: Reopens = { guards: [], gateIds: [], stmts: [], warnings: [] };
+type Reopens = { guards: D1PreparedStatement[]; stmts: D1PreparedStatement[]; warnings: Array<ParentReopened | ParentGateLocked> };
+const NO_REOPENS: Reopens = { guards: [], stmts: [], warnings: [] };
 
 /** Statements that reopen the ancestors `parents` (ancestorsToReopen) of `child` (its state after the write). */
 async function planReopens(db: D1Database, projectId: string, parents: WorkpackageRow[], child: WorkpackageRow, by: Caller): Promise<Reopens> {
-  const out: Reopens = { guards: [], gateIds: [], stmts: [], warnings: [] };
+  const out: Reopens = { guards: [], stmts: [], warnings: [] };
   const ts = now();
   for (const parent of parents) {
-    // F5: reopening goes through the same gate check as any other status write.
-    const gate = await startGuard(db, by, parent, { status: "doing" });
+    // F5: a gate lock does not stop reopening a parent (it only warns); it does apply to the written work package.
+    const gates = by.channel === "system" ? [] : await lockingGates(db, parent.id);
     const plan = planReopen(db, projectId, parent, child, by, ts);
-    out.guards.push(versionGuardStmt(db, parent.id, parent.version), ...gate.stmts);
-    out.gateIds.push(...gate.ids);
+    out.guards.push(versionGuardStmt(db, parent.id, parent.version));
     out.stmts.push(...plan.stmts);
-    out.warnings.push(plan.warning);
+    out.warnings.push(plan.warning, ...(gates.length ? [parentGateLocked(parent, gates)] : []));
   }
   return out;
 }
