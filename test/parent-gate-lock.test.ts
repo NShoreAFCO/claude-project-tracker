@@ -1,17 +1,18 @@
 // A gate lock stops starting work, not reopening a parent that has open work again.
 import { env } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { installTestKeys, testCaller } from "./helpers";
 import { createProject } from "../src/data/projects";
 import { upsertWorkpackage } from "../src/data/workpackages";
 import { upsertMilestone } from "../src/data/milestones";
 import { applyChanges } from "../src/data/apply-changes";
 import { gateLockedWpIds } from "../src/data/gates";
+import { setAfterScheduleReadForTesting } from "../src/data/schedule";
 import { mcpCaller } from "../src/auth/caller";
 import type { WorkpackageRow } from "../src/types";
 
 const db = env.DB;
-const A = testCaller({ actor: "test" });
+const A = testCaller({ actor: "test" }); // system channel
 let n = 0;
 
 const add = async (pid: string, input: Record<string, unknown> = {}) => upsertWorkpackage(db, pid, { title: `Item ${++n}`, ...input }, A);
@@ -56,6 +57,25 @@ describe("reopening a gate-locked parent", () => {
     expect((await row(g.sub)).status).toBe("doing");
   });
 
+  it("warns on a move below a locked parent, over REST and in apply_changes", async () => {
+    const g = await locked();
+    const loose = (await add(g.pid)).id;
+    const out = await upsertWorkpackage(db, g.pid, { id: loose, parent_id: g.sub }, await agent());
+    expect(out.warnings.map((w) => [w.code, w.entity_id])).toEqual([
+      ["PARENT_REOPENED", g.sub],
+      ["PARENT_GATE_LOCKED", g.sub],
+    ]);
+    expect((await row(g.sub)).status).toBe("doing");
+    const h = await locked();
+    const other = (await add(h.pid)).id;
+    const res = await applyChanges(db, h.pid, [{ op: "wp", id: other, parent_id: h.sub }], await agent());
+    expect(res.warnings!.map((w) => [w.code, w.entity_id, (w as { op: number }).op])).toEqual([
+      ["PARENT_REOPENED", h.sub, 0],
+      ["PARENT_GATE_LOCKED", h.sub, 0],
+    ]);
+    expect((await row(h.sub)).status).toBe("doing");
+  });
+
   it("keeps the lock on the written work package itself", async () => {
     const g = await locked();
     const gateLocked = { current: { code: "GATE_LOCKED" } };
@@ -66,5 +86,140 @@ describe("reopening a gate-locked parent", () => {
     });
     await expect(upsertWorkpackage(db, g.pid, { id: g.sub, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
     expect((await row(g.sub)).status).toBe("done");
+  });
+});
+
+/** An undecided gate locks an unstarted top work package with two todo sub-work packages. */
+async function lockedRoot() {
+  const pid = (await createProject(db, { title: `Lock root ${++n}`, owner: "Owner" }, A)).id;
+  const required = (await add(pid)).id;
+  const top = (await add(pid, { code: "WP4" })).id;
+  const a = (await add(pid, { code: "WP4.1", parent_id: top })).id;
+  const b = (await add(pid, { code: "WP4.2", parent_id: top })).id;
+  const gate = (await upsertMilestone(db, pid, { title: "Build gate", gate: true, requires: [required], unlocks: [top] }, A)).id;
+  return { pid, required, top, a, b, gate };
+}
+const drop = { status: "dropped", drop_reason: "not now" };
+const gateLocked = { current: { code: "GATE_LOCKED" } };
+
+describe("an unstarted lock root comes back as todo", () => {
+  it("dropping a locked work package with open sub-work packages passes and drops them", async () => {
+    const g = await lockedRoot();
+    const out = await upsertWorkpackage(db, g.pid, { id: g.top, ...drop }, await agent());
+    expect(out.warnings.map((w) => w.code)).toEqual(["CHILDREN_DROPPED"]);
+    expect([(await row(g.a)).status, (await row(g.b)).status]).toEqual(["dropped", "dropped"]);
+  });
+
+  it("un-dropping a sub-work package keeps the lock, so starting it is still refused", async () => {
+    const g = await lockedRoot();
+    const bot = await agent();
+    await upsertWorkpackage(db, g.pid, { id: g.top, ...drop }, bot);
+    const out = await upsertWorkpackage(db, g.pid, { id: g.a, status: "todo" }, bot);
+    expect(out.warnings).toEqual([
+      expect.objectContaining({ code: "PARENT_REOPENED", entity_id: g.top, message: expect.stringMatching(/reopened \(todo\)/) }),
+      expect.objectContaining({ code: "PARENT_GATE_LOCKED", entity_id: g.top, related_id: g.gate, message: expect.stringMatching(/lock stays/) }),
+    ]);
+    const top = await row(g.top);
+    expect([top.status, top.actual_start]).toEqual(["todo", null]);
+    const locks = await gateLockedWpIds(db, g.pid);
+    expect([locks.has(g.top), locks.has(g.a), locks.has(g.b)]).toEqual([true, true, true]);
+    await expect(upsertWorkpackage(db, g.pid, { id: g.a, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
+    await expect(upsertWorkpackage(db, g.pid, { id: g.b, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
+    expect([(await row(g.a)).status, (await row(g.b)).status, (await row(g.top)).status]).toEqual(["todo", "dropped", "todo"]);
+  });
+
+  it("does the same for a dropped sub-work package created below the dropped root", async () => {
+    const g = await lockedRoot();
+    const bot = await agent();
+    await upsertWorkpackage(db, g.pid, { id: g.top, ...drop }, bot);
+    const s = (await upsertWorkpackage(db, g.pid, { title: "Sneaky", parent_id: g.top, ...drop }, bot)).id;
+    await upsertWorkpackage(db, g.pid, { id: s, status: "todo" }, bot);
+    expect((await row(g.top)).status).toBe("todo");
+    await expect(upsertWorkpackage(db, g.pid, { id: s, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
+    expect((await row(s)).status).toBe("todo");
+  });
+
+  it("refuses the start in the same apply_changes call and writes nothing", async () => {
+    const g = await lockedRoot();
+    const bot = await agent();
+    const before = await Promise.all([g.top, g.a, g.b].map(async (id) => (await row(id)).version));
+    await expect(
+      applyChanges(
+        db,
+        g.pid,
+        [
+          { op: "wp", id: g.top, ...drop },
+          { op: "wp", title: "Sneaky", parent_id: g.top, ...drop },
+          { op: "wp", id: g.a, status: "todo" },
+          { op: "wp", id: g.b, status: "doing" },
+        ],
+        bot,
+      ),
+    ).rejects.toMatchObject({ failed: { index: 3, code: "GATE_LOCKED" } });
+    await expect(
+      applyChanges(db, g.pid, [{ op: "wp", id: g.top, ...drop }, { op: "wp", id: g.a, status: "todo" }, { op: "wp", title: "Started", parent_id: g.top, status: "doing" }], bot),
+    ).rejects.toMatchObject({ failed: { index: 2, code: "GATE_LOCKED" } });
+    expect(await Promise.all([g.top, g.a, g.b].map(async (id) => (await row(id)).version))).toEqual(before);
+    expect((await row(g.top)).status).toBe("todo");
+  });
+
+  it("reopens the root as todo in apply_changes and acknowledges it so", async () => {
+    const g = await lockedRoot();
+    const out = await applyChanges(db, g.pid, [{ op: "wp", id: g.top, ...drop }, { op: "wp", id: g.a, status: "todo" }], await agent());
+    expect(out.ops[0]).toMatchObject({ status: "todo" });
+    expect(out.warnings!.filter((w) => w.code !== "CHILDREN_DROPPED").map((w) => [w.code, w.entity_id, (w as { op: number }).op])).toEqual([
+      ["PARENT_REOPENED", g.top, 1],
+      ["PARENT_GATE_LOCKED", g.top, 1],
+    ]);
+    expect([(await row(g.top)).status, (await gateLockedWpIds(db, g.pid)).has(g.a)]).toEqual(["todo", true]);
+  });
+
+  it("reopens a started or unlocked root to doing", async () => {
+    const g = await lockedRoot();
+    await upsertWorkpackage(db, g.pid, { id: g.top, ...drop }, A);
+    await db.prepare("UPDATE workpackage SET progress = 10 WHERE id = ?").bind(g.top).run();
+    const out = await upsertWorkpackage(db, g.pid, { id: g.a, status: "todo" }, await agent());
+    expect(out.warnings.map((w) => w.code)).toEqual(["PARENT_REOPENED"]);
+    expect((await row(g.top)).status).toBe("doing");
+  });
+
+  it("the system channel reopens to doing as before", async () => {
+    const g = await lockedRoot();
+    await upsertWorkpackage(db, g.pid, { id: g.top, ...drop }, A);
+    const out = await upsertWorkpackage(db, g.pid, { id: g.a, status: "todo" }, A);
+    expect(out.warnings.map((w) => w.code)).toEqual(["PARENT_REOPENED"]);
+    expect((await row(g.top)).status).toBe("doing");
+  });
+});
+
+describe("a lock recorded between read and write", () => {
+  afterEach(() => setAfterScheduleReadForTesting(null));
+
+  /** A dropped, unstarted top work package with a dropped sub-work package; no gate yet. */
+  async function unlocked() {
+    const pid = (await createProject(db, { title: `Late lock ${++n}`, owner: "Owner" }, A)).id;
+    const required = (await add(pid)).id;
+    const top = (await add(pid)).id;
+    const a = (await add(pid, { parent_id: top })).id;
+    await upsertWorkpackage(db, pid, { id: top, ...drop }, A);
+    setAfterScheduleReadForTesting(async () => {
+      setAfterScheduleReadForTesting(null);
+      await upsertMilestone(db, pid, { title: "Late gate", gate: true, requires: [required], unlocks: [top] }, A);
+    });
+    return { pid, top, a };
+  }
+
+  it("aborts the REST write instead of lifting the lock", async () => {
+    const g = await unlocked();
+    await expect(upsertWorkpackage(db, g.pid, { id: g.a, status: "todo" }, await agent())).rejects.toMatchObject(gateLocked);
+    expect([(await row(g.top)).status, (await row(g.a)).status]).toEqual(["dropped", "dropped"]);
+  });
+
+  it("aborts the apply_changes call", async () => {
+    const g = await unlocked();
+    await expect(applyChanges(db, g.pid, [{ op: "wp", id: g.a, status: "todo" }], await agent())).rejects.toMatchObject({
+      failed: { index: 0, code: "GATE_LOCKED" },
+    });
+    expect([(await row(g.top)).status, (await row(g.a)).status]).toEqual(["dropped", "dropped"]);
   });
 });

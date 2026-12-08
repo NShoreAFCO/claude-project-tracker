@@ -221,7 +221,7 @@ export const wpDroppedError = (wp: Pick<WorkpackageRow, "code" | "title">): Tran
 
 type TreeRow = Pick<WorkpackageRow, "id" | "parent_id" | "status" | "title" | "code" | "sort"> & { deleted_at?: string | null };
 
-/** A done or dropped ancestor that a write set back to doing, reported next to the schedule issues. */
+/** A done or dropped ancestor that a write set back to doing (todo when gate-locked), reported next to the schedule issues. */
 export type ParentReopened = {
   code: "PARENT_REOPENED";
   entity: "workpackage";
@@ -271,7 +271,10 @@ export const childrenDropped = (wp: Pick<WorkpackageRow, "id" | "code" | "title"
   message: `${dropped.length} open sub-work package${dropped.length === 1 ? "" : "s"} below ${wpLabel(wp)} dropped with it: ${wpNames(dropped)}.`,
 });
 
-/** An ancestor that was reopened although a gate locks it: the lock stops starting work, not this reopen. */
+/**
+ * An ancestor that was reopened although a gate locks it: the lock stops starting work, not this reopen. An unstarted
+ * locked ancestor is reopened as todo, so the lock (and the lock on the work below it) stays.
+ */
 export type ParentGateLocked = {
   code: "PARENT_GATE_LOCKED";
   entity: "workpackage";
@@ -280,13 +283,22 @@ export type ParentGateLocked = {
   message: string;
 };
 
-export const parentGateLocked = (wp: Pick<WorkpackageRow, "id" | "code" | "title">, gates: GateRef[]): ParentGateLocked => ({
+export const parentGateLocked = (
+  wp: Pick<WorkpackageRow, "id" | "code" | "title">,
+  gates: GateRef[],
+  status: ReopenStatus,
+): ParentGateLocked => ({
   code: "PARENT_GATE_LOCKED",
   entity: "workpackage",
   entity_id: wp.id,
   related_id: gates[0].milestone_id,
-  message: `${wpLabel(wp)} is locked by gate ${gates.map((g) => `"${g.title}" (${g.milestone_id})`).join(", ")} and was reopened (doing) all the same: tell the user.`,
+  message: `${wpLabel(wp)} is locked by gate ${gates.map((g) => `"${g.title}" (${g.milestone_id})`).join(", ")}; it was reopened (${status}) and the lock stays: tell the user.`,
 });
+
+/** The status a reopened ancestor gets: todo when a gate locks it and it is unstarted, else doing. */
+export type ReopenStatus = "doing" | "todo";
+export const reopenStatus = (wp: Pick<WorkpackageRow, "status" | "progress">, locked: boolean): ReopenStatus =>
+  locked && wp.status !== "doing" && wp.status !== "done" && wp.progress === 0 ? "todo" : "doing";
 
 /** What a write reports about the status changes the server made on other work packages. */
 export type StatusWarning = ParentReopened | ChildrenDropped | ParentGateLocked;
@@ -311,7 +323,7 @@ function* ancestors<T extends TreeRow>(byId: Map<string, T>, parentId: string | 
 }
 
 /**
- * The ancestors, nearest first, that a write sets back to doing. `before` is null on create.
+ * The ancestors, nearest first, that a write reopens (reopenStatus). `before` is null on create.
  *
  * Open work created or moved below a closed chain (a move counts when the work package is open or has open work
  * below it) reopens its done work packages, up to the first open one; a dropped one on the way refuses it

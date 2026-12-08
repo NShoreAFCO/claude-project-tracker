@@ -4,7 +4,7 @@ import { activitySet, isSystem, projectActivityStmt, touchProject } from "./acti
 import { dependsOnInput, issuesOf, recomputeScheduleStmts, scheduleBatch, storeSchedule, snapWp, type ScheduleIssue } from "./schedule";
 import { WP_CATEGORIES, checkCategory, checkHuman } from "./categories";
 import { reachStmts } from "./milestones";
-import { gateGuardedBatch, lockingGates, startGuard } from "./gates";
+import { gateGuardStmt, gateGuardedBatch, gatesEnforced, lockingGates, startGuard } from "./gates";
 import { personOuts, personRefInput, personRefOut, resolvePersonRef } from "./persons";
 import {
   CLOSED_PROJECT_STATUSES,
@@ -24,6 +24,7 @@ import {
   parentProgressError,
   parseBlockedBy,
   projectClosedError,
+  reopenStatus,
   verificationNotAboveSql,
   verifierInput,
   wpLabel,
@@ -31,6 +32,7 @@ import {
   type ChildrenDropped,
   type ParentGateLocked,
   type ParentReopened,
+  type ReopenStatus,
   type StatusWarning,
 } from "./rules";
 import { isAgent } from "../auth/caller";
@@ -433,8 +435,8 @@ export function planDrop(
 }
 
 /**
- * The write that sets a done or dropped ancestor of `child` back to doing: progress and drop_reason unchanged (as
- * when a person does it), verification cleared.
+ * The write that sets a done or dropped ancestor of `child` back to `status` (doing, or todo for a gate-locked unstarted
+ * one): progress and drop_reason unchanged (as when a person does it), verification cleared.
  */
 export function planReopen(
   db: D1Database,
@@ -443,8 +445,9 @@ export function planReopen(
   child: Pick<WorkpackageRow, "id" | "code" | "title" | "status">,
   by: Caller,
   ts: string,
+  status: ReopenStatus = "doing",
 ): { stmts: D1PreparedStatement[]; after: WorkpackageRow; warning: ParentReopened } {
-  const fields: Record<string, unknown> = { status: "doing" };
+  const fields: Record<string, unknown> = { status };
   applyWpRules(parent, fields);
   applyVerificationRules(parent, fields, by);
   applyActualDates(parent, fields);
@@ -456,7 +459,7 @@ export function planReopen(
     entity: "workpackage",
     entity_id: parent.id,
     related_id: child.id,
-    message: `${wpLabel(parent)} was ${parent.status} and is reopened (doing) ${why}.`,
+    message: `${wpLabel(parent)} was ${parent.status} and is reopened (${status}) ${why}.`,
   };
   return { stmts, after, warning };
 }
@@ -595,7 +598,7 @@ export async function upsertWorkpackage(
           ...reachStmts(db, projectId, by),
           ...schedule.stmts,
         ],
-        gateGuard.ids,
+        [...gateGuard.ids, ...reopen.gateIds],
         by,
       ),
     ).catch(async (e) => {
@@ -706,7 +709,7 @@ export async function upsertWorkpackage(
         ...reachStmts(db, projectId, by),
         ...schedule.stmts,
       ],
-      gateGuard.ids,
+      [...gateGuard.ids, ...reopen.gateIds],
       by,
     ),
   ).catch(async (e) => {
@@ -734,21 +737,38 @@ function planCascade(db: D1Database, projectId: string, all: WorkpackageRow[], r
   };
 }
 
-/** `read`: the parents to reopen as read (version guards in `guards`). */
-type Reopens = { read: WorkpackageRow[]; guards: D1PreparedStatement[]; stmts: D1PreparedStatement[]; warnings: Array<ParentReopened | ParentGateLocked> };
-const NO_REOPENS: Reopens = { read: [], guards: [], stmts: [], warnings: [] };
+/**
+ * `read`: the parents to reopen as read (version guards in `guards`); `gateIds`: the parents whose gate guard is in
+ * `guards` (a failed one is GATE_LOCKED).
+ */
+type Reopens = {
+  read: WorkpackageRow[];
+  guards: D1PreparedStatement[];
+  gateIds: string[];
+  stmts: D1PreparedStatement[];
+  warnings: Array<ParentReopened | ParentGateLocked>;
+};
+const NO_REOPENS: Reopens = { read: [], guards: [], gateIds: [], stmts: [], warnings: [] };
 
 /** Statements that reopen the ancestors `parents` (ancestorsToReopen) of `child` (its state after the write). */
 async function planReopens(db: D1Database, projectId: string, parents: WorkpackageRow[], child: WorkpackageRow, by: Caller): Promise<Reopens> {
-  const out: Reopens = { read: parents, guards: [], stmts: [], warnings: [] };
+  const out: Reopens = { read: parents, guards: [], gateIds: [], stmts: [], warnings: [] };
   const ts = now();
+  const gated = by.channel !== "system" && gatesEnforced();
   for (const parent of parents) {
-    // F5: a gate lock does not stop reopening a parent (it only warns); it does apply to the written work package.
-    const gates = by.channel === "system" ? [] : await lockingGates(db, parent.id);
-    const plan = planReopen(db, projectId, parent, child, by, ts);
+    // F5: a gate lock does not stop reopening a parent (it only warns), but an unstarted locked parent only goes back
+    // to todo: it stays the lock root, so the lock on the written work package and its siblings stays.
+    const gates = gated ? await lockingGates(db, parent.id) : [];
+    const status = reopenStatus(parent, gates.length > 0);
+    const plan = planReopen(db, projectId, parent, child, by, ts, status);
     out.guards.push(versionGuardStmt(db, parent.id, parent.version));
+    // Read without a lock and reopened to doing: a lock recorded meanwhile aborts the write instead of being lifted.
+    if (gated && !gates.length) {
+      out.guards.push(gateGuardStmt(db, parent.id));
+      out.gateIds.push(parent.id);
+    }
     out.stmts.push(...plan.stmts);
-    out.warnings.push(plan.warning, ...(gates.length ? [parentGateLocked(parent, gates)] : []));
+    out.warnings.push(plan.warning, ...(gates.length ? [parentGateLocked(parent, gates, status)] : []));
   }
   return out;
 }
