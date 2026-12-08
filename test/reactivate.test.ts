@@ -60,6 +60,10 @@ describe("reactivating goes up, never down", () => {
     const f = await chain("dropped", "doing", "done");
     await set(f.pid, f.a, { status: "todo" });
     expect(await statuses(f.top, f.sub)).toEqual(["doing", "doing"]);
+    const g = await chain("done", "doing", "done");
+    const out = await set(g.pid, g.a, { status: "todo" });
+    expect(out.warnings.map((w) => [w.code, w.entity_id])).toEqual([["PARENT_REOPENED", g.top]]);
+    expect(await statuses(g.top, g.sub, g.a, g.b)).toEqual(["doing", "doing", "todo", "done"]);
   });
 
   it("dropped to done reopens dropped ancestors, and done ones above those", async () => {
