@@ -251,11 +251,33 @@ export function openDescendants<T extends TreeRow>(wps: Iterable<T>, id: string)
   return open.sort((a, b) => a.sort - b.sort || a.title.localeCompare(b.title));
 }
 
+/** Up to five work packages by name, the rest as a number. */
+const wpNames = (wps: TreeRow[]): string => wps.slice(0, 5).map(wpLabel).join(", ") + (wps.length > 5 ? ` and ${wps.length - 5} more` : "");
+
+/** Open sub-work packages that a write dropped together with the work package above them. */
+export type ChildrenDropped = {
+  code: "CHILDREN_DROPPED";
+  entity: "workpackage";
+  entity_id: string;
+  related_id: "";
+  message: string;
+};
+
+export const childrenDropped = (wp: Pick<WorkpackageRow, "id" | "code" | "title">, dropped: TreeRow[]): ChildrenDropped => ({
+  code: "CHILDREN_DROPPED",
+  entity: "workpackage",
+  entity_id: wp.id,
+  related_id: "",
+  message: `${dropped.length} open sub-work package${dropped.length === 1 ? "" : "s"} below ${wpLabel(wp)} dropped with it: ${wpNames(dropped)}.`,
+});
+
+/** What a write reports about the status changes the server made on other work packages. */
+export type StatusWarning = ParentReopened | ChildrenDropped;
+
 /** 409 for marking `wp` done while work below it is open. */
 export function openSubWpsError(wp: Pick<WorkpackageRow, "code" | "title">, open: TreeRow[]): TransitionError {
-  const names = open.slice(0, 5).map(wpLabel).join(", ") + (open.length > 5 ? ` and ${open.length - 5} more` : "");
   return new TransitionError(
-    `work package ${wpLabel(wp)} has ${open.length} open sub-work package${open.length === 1 ? "" : "s"}: ${names}; mark them done or dropped first`,
+    `work package ${wpLabel(wp)} has ${open.length} open sub-work package${open.length === 1 ? "" : "s"}: ${wpNames(open)}; mark them done or dropped first`,
     { code: "OPEN_SUBWPS", open_workpackages: open.map(({ id, title, status }) => ({ id, title, status })) },
   );
 }
