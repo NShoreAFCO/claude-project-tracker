@@ -879,7 +879,8 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     try {
       await db.batch(stmts);
     } catch (e) {
-      throw await mapBatchError(db, projectId, e, written, by);
+      const side = [...sideRows].map(([id, index]) => ({ id, version: readVersions.get(id)!, plan: plans.find((p) => p.index === index)! }));
+      throw await mapBatchError(db, projectId, e, written, side, by);
     }
   }
 
@@ -936,7 +937,15 @@ const RE = {
 };
 
 /** Phase C: which guard fired, and which op it names. Nothing was committed, so these reads are a fresh view. */
-async function mapBatchError(db: D1Database, projectId: string, e: unknown, plans: Plan[], by: Caller): Promise<unknown> {
+async function mapBatchError(
+  db: D1Database,
+  projectId: string,
+  e: unknown,
+  plans: Plan[],
+  /** Rows the server changed besides the op targets, with the version read and the op that caused it. */
+  side: Array<{ id: string; version: number; plan: Plan }>,
+  by: Caller,
+): Promise<unknown> {
   const msg = String((e as Error)?.message ?? e);
   const at = (p: Plan | undefined, err: unknown) => toOpError(err, p ? p.index : null, p?.key, p?.args);
   if (RE.version.test(msg)) {
@@ -947,6 +956,12 @@ async function mapBatchError(db: D1Database, projectId: string, e: unknown, plan
         .first<Obj>();
       if (!row) return at(p, new ConflictError("version conflict", null));
       if (row.deleted_at || row.version !== p.storedVersion) return at(p, new ConflictError("version conflict", row));
+    }
+    for (const s of side) {
+      const row = await db.prepare("SELECT * FROM workpackage WHERE id = ?").bind(s.id).first<Obj>();
+      // Without the op's fields: `current` is another row and stays whole.
+      if (row && (row.deleted_at || row.version !== s.version))
+        return toOpError(new ConflictError("version conflict", row), s.plan.index, s.plan.key);
     }
     return at(undefined, new ConflictError("version conflict", null));
   }

@@ -368,6 +368,15 @@ const versionGuardStmt = (db: D1Database, id: string, version: number): D1Prepar
   db.prepare("UPDATE workpackage SET version = NULL WHERE id = ? AND (version != ? OR deleted_at IS NOT NULL)").bind(id, version);
 const VERSION_GUARD_FAILED = /NOT NULL constraint failed: workpackage\.version/i;
 
+/** The first of `rows` (as read) that changed or went to the trash since, as it is now; null when none did. */
+async function movedRow(db: D1Database, rows: WorkpackageRow[]): Promise<WorkpackageRow | null> {
+  for (const r of rows) {
+    const now = await getWpAny(db, r.id);
+    if (now && (now.version !== r.version || now.deleted_at)) return now;
+  }
+  return null;
+}
+
 /**
  * A status change the server makes on another work package than the written one: its own versioned UPDATE and event.
  * `fields` already carry the status rules. The caller guards the row's version. `needsOpenProject`: abort the batch
@@ -591,7 +600,9 @@ export async function upsertWorkpackage(
       ),
     ).catch(async (e) => {
       if (!VERSION_GUARD_FAILED.test(String((e as Error)?.message ?? e))) throw e;
-      throw new ConflictError("version conflict", await getWp(db, existing.id));
+      // `current` is the row that moved: this one, a sub-work package to drop or a parent to reopen.
+      const moved = await movedRow(db, [existing, ...cascade.rows, ...reopen.read]);
+      throw new ConflictError("version conflict", moved ?? (await getWp(db, existing.id)));
     });
     if (!res[guards.length + stakeStmts.length].meta.changes) {
       // The batch stored issues computed for this write; put back the ones of the stored plan.
@@ -657,13 +668,13 @@ export async function upsertWorkpackage(
     last_changed_at: isSystem(by) ? null : ts,
   };
   const projectAct = projectActivityStmt(db, by, projectId, ts, false);
+  // Open work created below a done parent reopens it.
+  const byId = new Map((row.parent_id ? await listWorkpackages(db, projectId) : []).map((w) => [w.id, w]));
+  const reopen = await planReopens(db, projectId, ancestorsToReopen(byId, null, row, () => false), row, by);
   const schedule = await recomputeScheduleStmts(db, projectId, {
     wps: [snapWp(row)],
     checkDependsOn: fields.depends_on !== undefined ? id : undefined,
   });
-  // Open work created below a done parent reopens it.
-  const byId = new Map((row.parent_id ? await listWorkpackages(db, projectId) : []).map((w) => [w.id, w]));
-  const reopen = await planReopens(db, projectId, ancestorsToReopen(byId, null, row, () => false), row, by);
   const cols = ["id", "project_id", ...WRITE_COLS, "version", "created_at", "updated_at", "last_progress_at", "last_changed_at"] as const;
   // project_id carries the in-batch project guard (NULL → the batch aborts → PROJECT_CLOSED / 404).
   const values = cols.map((c) => (c === "project_id" ? `CASE WHEN ${PROJECT_OPEN_SQL} THEN ? ELSE NULL END` : "?"));
@@ -698,9 +709,9 @@ export async function upsertWorkpackage(
       gateGuard.ids,
       by,
     ),
-  ).catch((e) => {
+  ).catch(async (e) => {
     if (!VERSION_GUARD_FAILED.test(String((e as Error)?.message ?? e))) throw e;
-    throw new ConflictError("version conflict", null);
+    throw new ConflictError("version conflict", await movedRow(db, reopen.read));
   });
   return { ...(await getWpOut(db, project, id)), warnings: [...issuesOf(schedule.issues, id), ...reopen.warnings] };
 }
@@ -723,12 +734,13 @@ function planCascade(db: D1Database, projectId: string, all: WorkpackageRow[], r
   };
 }
 
-type Reopens = { guards: D1PreparedStatement[]; stmts: D1PreparedStatement[]; warnings: Array<ParentReopened | ParentGateLocked> };
-const NO_REOPENS: Reopens = { guards: [], stmts: [], warnings: [] };
+/** `read`: the parents to reopen as read (version guards in `guards`). */
+type Reopens = { read: WorkpackageRow[]; guards: D1PreparedStatement[]; stmts: D1PreparedStatement[]; warnings: Array<ParentReopened | ParentGateLocked> };
+const NO_REOPENS: Reopens = { read: [], guards: [], stmts: [], warnings: [] };
 
 /** Statements that reopen the ancestors `parents` (ancestorsToReopen) of `child` (its state after the write). */
 async function planReopens(db: D1Database, projectId: string, parents: WorkpackageRow[], child: WorkpackageRow, by: Caller): Promise<Reopens> {
-  const out: Reopens = { guards: [], stmts: [], warnings: [] };
+  const out: Reopens = { read: parents, guards: [], stmts: [], warnings: [] };
   const ts = now();
   for (const parent of parents) {
     // F5: a gate lock does not stop reopening a parent (it only warns); it does apply to the written work package.

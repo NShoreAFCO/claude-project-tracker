@@ -71,11 +71,12 @@ export function isDoneWp(w) {
 }
 
 /**
- * True when a work package can be marked done: not done or dropped yet, and its progress is 100 % (a leaf by its own
- * progress, a parent by its effective progress from the sub-work packages). The permission check is the caller's.
+ * True when a work package can be marked done: not done or dropped yet, no open work below it, and its progress is
+ * 100 % (a leaf by its own progress, a parent by its effective progress from the sub-work packages). The permission
+ * check is the caller's.
  */
 export function canMarkDone(w) {
-  if (isDoneWp(w)) return false;
+  if (isDoneWp(w) || hasOpenDescendant(w)) return false;
   const leaf = !w.children?.length;
   return Number(leaf ? w.progress : w.effective_progress) >= 100;
 }
