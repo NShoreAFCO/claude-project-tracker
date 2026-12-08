@@ -41,12 +41,11 @@ import {
   type GateRef,
 } from "./gates";
 import {
-  addsOpenWork,
+  ancestorsToReopen,
   applyVerificationRules,
   applyWpRules,
   changesParentProgress,
   childrenDropped,
-  doneAncestors,
   openDescendants,
   openSubWpsError,
   type StatusWarning,
@@ -474,10 +473,14 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     for (const m of mss.values()) if (!m.deleted_at && !m.reached && qualifies(m)) m.reached = true;
   }
 
-  /** Reopens every done ancestor of `child` (its state after op `i`), on the overlay and as statements. */
-  function reopenParents(i: number, child: WorkpackageRow): { stmts: D1PreparedStatement[]; gateIds: string[] } {
+  /** Reopens the ancestors of `child` (its state after op `i`) that the change asks for, on the overlay and as statements. */
+  function reopenParents(
+    i: number,
+    before: Wp | null,
+    child: WorkpackageRow,
+  ): { stmts: D1PreparedStatement[]; gateIds: string[] } {
     const out = { stmts: [] as D1PreparedStatement[], gateIds: [] as string[] };
-    for (const parent of doneAncestors(wps, child.parent_id)) {
+    for (const parent of ancestorsToReopen(wps, before, child, () => openDescendants(wps.values(), child.id).length > 0)) {
       if (closed) throw projectClosedError(projectId, project!.status);
       const gate = startGuardPlan(parent, { status: "doing" });
       const plan = planReopen(db, projectId, parent, child, by, now());
@@ -637,10 +640,8 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
       };
       wps.set(existing.id, after);
       const dropped = changed.includes("status") && after.status === "dropped" ? dropChildren(i, after) : [];
-      const adds =
-        (changed.includes("status") || changed.includes("parent_id")) &&
-        addsOpenWork(existing, after, () => openDescendants(wps.values(), existing.id).length > 0);
-      const parents = adds ? reopenParents(i, after) : { stmts: [], gateIds: [] };
+      const parents =
+        changed.includes("status") || changed.includes("parent_id") ? reopenParents(i, existing, after) : { stmts: [], gateIds: [] };
       return {
         ...base, changed: true, stmts: [...stmts, ...dropped, ...parents.stmts], gateIds: [...gateGuard.ids, ...parents.gateIds],
         reopensOrCreates: reopening || parents.stmts.length > 0, dependsChanged: "depends_on" in diff,
@@ -699,7 +700,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     targeted.add(id);
     createdBy.set(id, i);
     if (key) opKeys.set(key, [...new Set([...(opKeys.get(key) ?? []), id])]);
-    const parents = addsOpenWork(null, row, () => false) ? reopenParents(i, row) : { stmts: [], gateIds: [] };
+    const parents = reopenParents(i, null, row);
     return {
       index: i, kind: "wp", key, ref, args: opArgs, id, create: true, changed: true, stmts: [...stmts, ...parents.stmts],
       gateIds: [...gateGuard.ids, ...parents.gateIds], removalGuard: false,

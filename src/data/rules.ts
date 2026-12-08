@@ -217,11 +217,11 @@ export const wpDroppedError = (wp: Pick<WorkpackageRow, "code" | "title">): Tran
     code: "WP_DROPPED",
   });
 
-// ---- done parents: a done work package has no open work below it
+// ---- status in the tree: a done work package has no open work below it, a dropped one takes its open work along
 
 type TreeRow = Pick<WorkpackageRow, "id" | "parent_id" | "status" | "title" | "code" | "sort"> & { deleted_at?: string | null };
 
-/** A done ancestor that a write set back to doing, reported next to the schedule issues. */
+/** A done or dropped ancestor that a write set back to doing, reported next to the schedule issues. */
 export type ParentReopened = {
   code: "PARENT_REOPENED";
   entity: "workpackage";
@@ -282,40 +282,58 @@ export function openSubWpsError(wp: Pick<WorkpackageRow, "code" | "title">, open
   );
 }
 
-/**
- * Whether a write puts open work somewhere new: a created or reopened open work package, or a move of one that is
- * open or has open work below it. `before` is null on create.
- */
-export function addsOpenWork(
-  before: Pick<WorkpackageRow, "status" | "parent_id"> | null,
-  next: { status: string; parent_id: string | null },
-  openBelow: () => boolean,
-): boolean {
-  const open = isOpenWpStatus(next.status);
-  if (!before) return open;
-  if (next.parent_id !== before.parent_id) return open || openBelow();
-  return open && !isOpenWpStatus(before.status);
-}
-
-/**
- * The done ancestors, nearest first, that open work below `parentId` reopens. A dropped ancestor takes no open work:
- * 409 PARENT_DROPPED.
- */
-export function doneAncestors<T extends TreeRow>(byId: Map<string, T>, parentId: string | null): T[] {
-  const done: T[] = [];
+/** The live ancestors from `parentId` upwards, nearest first. */
+function* ancestors<T extends TreeRow>(byId: Map<string, T>, parentId: string | null): Generator<T> {
   let cur = parentId;
   for (let depth = 0; cur && depth < 100; depth++) {
     const a = byId.get(cur);
-    if (!a || a.deleted_at) break;
+    if (!a || a.deleted_at) return;
+    yield a;
+    cur = a.parent_id;
+  }
+}
+
+/**
+ * The ancestors, nearest first, that a write sets back to doing. `before` is null on create.
+ *
+ * Open work created or moved below a closed chain (a move counts when the work package is open or has open work
+ * below it) reopens its done work packages, up to the first open one; a dropped one on the way refuses it
+ * (409 PARENT_DROPPED).
+ *
+ * A work package reactivated in place (dropped to anything else, done to open) reopens every dropped ancestor, and
+ * every done one that then has open work below it.
+ */
+export function ancestorsToReopen<T extends TreeRow>(
+  byId: Map<string, T>,
+  before: Pick<WorkpackageRow, "status" | "parent_id"> | null,
+  next: { status: string; parent_id: string | null },
+  openBelow: () => boolean,
+): T[] {
+  const open = isOpenWpStatus(next.status);
+  const out: T[] = [];
+  if (before && before.parent_id === next.parent_id) {
+    const reactivated = before.status === "dropped" ? next.status !== "dropped" : before.status === "done" && open;
+    if (!reactivated) return out;
+    let openUnder = open;
+    for (const a of ancestors(byId, next.parent_id)) {
+      if (a.status === "dropped" || (a.status === "done" && openUnder)) {
+        out.push(a);
+        openUnder = true;
+      }
+    }
+    return out;
+  }
+  if (!(open || (before && openBelow()))) return out;
+  for (const a of ancestors(byId, next.parent_id)) {
+    if (isOpenWpStatus(a.status)) break;
     if (a.status === "dropped")
       throw new TransitionError(
         `work package ${wpLabel(a)} is dropped: no open work can be put below it; reopen it first or choose another parent`,
         { code: "PARENT_DROPPED" },
       );
-    if (a.status === "done") done.push(a);
-    cur = a.parent_id;
+    out.push(a);
   }
-  return done;
+  return out;
 }
 
 // ---- verification (spec F2)

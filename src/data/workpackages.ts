@@ -9,13 +9,12 @@ import { personOuts, personRefInput, personRefOut, resolvePersonRef } from "./pe
 import {
   CLOSED_PROJECT_STATUSES,
   VERIFICATIONS,
-  addsOpenWork,
+  ancestorsToReopen,
   applyVerificationRules,
   applyWpRules,
   changesParentProgress,
   checkBlockedRef,
   childrenDropped,
-  doneAncestors,
   isClosedProjectStatus,
   isOpenWpStatus,
   isParentWp,
@@ -422,12 +421,15 @@ export function planDrop(
   return planStatusWrite(db, projectId, wp, fields, `${wp.title}: dropped with ${wpLabel(root)} above it`, by, ts, false);
 }
 
-/** The write that sets a done ancestor of `child` back to doing: progress unchanged, verification cleared. */
+/**
+ * The write that sets a done or dropped ancestor of `child` back to doing: progress and drop_reason unchanged (as
+ * when a person does it), verification cleared.
+ */
 export function planReopen(
   db: D1Database,
   projectId: string,
   parent: WorkpackageRow,
-  child: Pick<WorkpackageRow, "id" | "code" | "title">,
+  child: Pick<WorkpackageRow, "id" | "code" | "title" | "status">,
   by: Caller,
   ts: string,
 ): { stmts: D1PreparedStatement[]; after: WorkpackageRow; warning: ParentReopened } {
@@ -435,14 +437,15 @@ export function planReopen(
   applyWpRules(parent, fields);
   applyVerificationRules(parent, fields, by);
   applyActualDates(parent, fields);
-  const summary = `${parent.title}: reopened because ${wpLabel(child)} below it is open`;
+  const why = `because ${wpLabel(child)} below it is ${isOpenWpStatus(child.status) ? "open" : "no longer dropped"}`;
+  const summary = `${parent.title}: reopened ${why}`;
   const { stmts, after } = planStatusWrite(db, projectId, parent, fields, summary, by, ts, true);
   const warning: ParentReopened = {
     code: "PARENT_REOPENED",
     entity: "workpackage",
     entity_id: parent.id,
     related_id: child.id,
-    message: `${wpLabel(parent)} was done and is reopened (doing) because ${wpLabel(child)} below it is open.`,
+    message: `${wpLabel(parent)} was ${parent.status} and is reopened (doing) ${why}.`,
   };
   return { stmts, after, warning };
 }
@@ -510,7 +513,7 @@ export async function upsertWorkpackage(
         stakeStmts = stakeholderStmts(db, existing.id, existing.version, stakeholders);
       }
     }
-    // Dropping takes the open sub-work packages along; open work put below a done parent reopens it.
+    // Dropping takes the open sub-work packages along; reactivated or newly placed open work reopens closed parents.
     let cascade: Cascade = NO_CASCADE;
     let reopen: Reopens = NO_REOPENS;
     if (changed.includes("status") || changed.includes("parent_id")) {
@@ -520,8 +523,9 @@ export async function upsertWorkpackage(
         cascade = planCascade(db, projectId, all, state, by);
         all = all.map((w) => cascade.after.get(w.id) ?? w);
       }
-      if (addsOpenWork(existing, state, () => openDescendants(all, existing.id).length > 0))
-        reopen = await planReopens(db, projectId, all, state, by);
+      const byId = new Map(all.map((w) => [w.id, w]));
+      const targets = ancestorsToReopen(byId, existing, state, () => openDescendants(all, existing.id).length > 0);
+      reopen = await planReopens(db, projectId, targets, state, by);
       if (reopen.warnings.length && closed) throw projectClosedError(projectId, project.status);
     }
     if (!Object.keys(diff).length) {
@@ -656,9 +660,8 @@ export async function upsertWorkpackage(
     checkDependsOn: fields.depends_on !== undefined ? id : undefined,
   });
   // Open work created below a done parent reopens it.
-  const reopen = addsOpenWork(null, row, () => false)
-    ? await planReopens(db, projectId, await listWorkpackages(db, projectId), row, by)
-    : NO_REOPENS;
+  const byId = new Map((row.parent_id ? await listWorkpackages(db, projectId) : []).map((w) => [w.id, w]));
+  const reopen = await planReopens(db, projectId, ancestorsToReopen(byId, null, row, () => false), row, by);
   const cols = ["id", "project_id", ...WRITE_COLS, "version", "created_at", "updated_at", "last_progress_at", "last_changed_at"] as const;
   // project_id carries the in-batch project guard (NULL → the batch aborts → PROJECT_CLOSED / 404).
   const values = cols.map((c) => (c === "project_id" ? `CASE WHEN ${PROJECT_OPEN_SQL} THEN ? ELSE NULL END` : "?"));
@@ -721,11 +724,11 @@ function planCascade(db: D1Database, projectId: string, all: WorkpackageRow[], r
 type Reopens = { guards: D1PreparedStatement[];gateIds: string[]; stmts: D1PreparedStatement[]; warnings: ParentReopened[] };
 const NO_REOPENS: Reopens = { guards: [], gateIds: [], stmts: [], warnings: [] };
 
-/** Statements that reopen every done ancestor of `child` (its state after the write). `all`: the project's live rows. */
-async function planReopens(db: D1Database, projectId: string, all: WorkpackageRow[], child: WorkpackageRow, by: Caller): Promise<Reopens> {
+/** Statements that reopen the ancestors `parents` (ancestorsToReopen) of `child` (its state after the write). */
+async function planReopens(db: D1Database, projectId: string, parents: WorkpackageRow[], child: WorkpackageRow, by: Caller): Promise<Reopens> {
   const out: Reopens = { guards: [], gateIds: [], stmts: [], warnings: [] };
   const ts = now();
-  for (const parent of doneAncestors(new Map(all.map((w) => [w.id, w])), child.parent_id)) {
+  for (const parent of parents) {
     // F5: reopening goes through the same gate check as any other status write.
     const gate = await startGuard(db, by, parent, { status: "doing" });
     const plan = planReopen(db, projectId, parent, child, by, ts);
