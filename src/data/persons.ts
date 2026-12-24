@@ -223,6 +223,13 @@ export async function resolvePersonRef(
 }
 
 /**
+ * Whether an owner or sponsor value only re-sends the text already stored (edit forms send every field). Such a value
+ * is not matched by initials and gives no warning, so an unrelated edit never turns a stored text into a person.
+ */
+export const isStoredText = (stored: PersonRef | null, sent: unknown): boolean =>
+  !!stored && stored.person_id === null && !!stored.text && typeof sent === "string" && sent.trim() === stored.text;
+
+/**
  * A person-or-text API field (owner, sponsor, decision maker): undefined keeps the stored value, null or ""
  * clears it, a string resolves via resolvePersonRef. Returns the two columns to store.
  */

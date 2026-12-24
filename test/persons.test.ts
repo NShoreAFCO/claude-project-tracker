@@ -455,6 +455,43 @@ describe("owner and sponsor by initials", () => {
     expect((await updateProject(db, p.id, { sponsor: null }, testCaller())).warnings).toEqual([]);
   });
 
+  it("keeps a stored text that equals somebody's initials when another field changes", async () => {
+    const sole = await person("Orla Zimmer", { email: "orla.z@example.org" });
+    const p = await project("Stored initials");
+    const setText = (table: "project" | "workpackage", id: string, field: "owner" | "sponsor", text: string) =>
+      db.prepare(`UPDATE ${table} SET ${field}_person_id = NULL, ${field}_text = ? WHERE id = ?`).bind(text, id).run();
+    const patch = async (path: string, body: unknown) =>
+      (await (await call(path, { method: "PATCH", body: JSON.stringify(body), jwt: await userJwt() })).json()) as any;
+    const wpRow = (id: string) =>
+      db.prepare("SELECT title, owner_person_id, owner_text FROM workpackage WHERE id = ?").bind(id).first();
+    const viaRest = async (id: string, body: Record<string, unknown>) =>
+      brief((await patch(`/api/workpackages/${id}`, { project_id: p.id, ...body })).warnings);
+    const viaOps = async (id: string, body: Record<string, unknown>) =>
+      brief((await applyChanges(db, p.id, [{ op: "wp", id, ...body }], testCaller())).warnings ?? []);
+
+    for (const send of [viaRest, viaOps]) {
+      const w = await upsertWorkpackage(db, p.id, { title: "Task" }, testCaller());
+      await setText("workpackage", w.id, "owner", "OZ");
+      expect(await send(w.id, { owner: " OZ ", title: "Renamed" })).toEqual([]);
+      expect(await wpRow(w.id)).toEqual({ title: "Renamed", owner_person_id: null, owner_text: "OZ" });
+      // a different value resolves, by initials too
+      expect(await send(w.id, { owner: "oz" })).toEqual([]);
+      expect(await wpRow(w.id)).toEqual({ title: "Renamed", owner_person_id: sole.id, owner_text: null });
+      // a stored full name still resolves when it is re-sent
+      await setText("workpackage", w.id, "owner", "Orla Zimmer");
+      await send(w.id, { owner: "Orla Zimmer" });
+      expect(await wpRow(w.id)).toMatchObject({ owner_person_id: sole.id, owner_text: null });
+    }
+
+    for (const field of ["owner", "sponsor"] as const) {
+      await setText("project", p.id, field, "OZ");
+      const kept = await patch(`/api/projects/${p.id}`, { [field]: " OZ ", title: `Renamed ${field}` });
+      expect(kept).toMatchObject({ title: `Renamed ${field}`, [field]: { text: "OZ" }, warnings: [] });
+      const changed = await updateProject(db, p.id, { [field]: "oz" }, testCaller());
+      expect(changed[field]).toMatchObject({ person_id: sole.id });
+    }
+  });
+
   it("gives the same owner and warning through REST and apply_changes", async () => {
     await person("Lee Moss");
     await person("Lou Marsh");
