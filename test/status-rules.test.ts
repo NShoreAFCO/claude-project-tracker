@@ -484,6 +484,28 @@ describe("follow-up projects", () => {
     expect((await listEvents(db, { project_id: from.id })).some((e) => e.action === "move_workpackages")).toBe(false);
   });
 
+  it("a work package or the target removed for good meanwhile makes the move a no-op (409) as well", async () => {
+    for (const gone of ["workpackage", "project"]) {
+      const from = await owned("Old purge");
+      const to = await owned("New purge");
+      const top = await upsertWorkpackage(db, from.id, { title: "top" }, A);
+      const go = await upsertWorkpackage(db, from.id, { title: "go", parent_id: top.id, status: "doing" }, A);
+      const kid = await upsertWorkpackage(db, from.id, { title: "kid", parent_id: go.id, status: "doing" }, A);
+      setBeforeMoveWriteForTesting(async () => {
+        await db.prepare(`DELETE FROM ${gone} WHERE id = ?`).bind(gone === "project" ? to.id : kid.id).run();
+      });
+      try {
+        const err = await moveWorkpackages(db, from.id, to.id, [go.id], A).catch((e) => e);
+        expect(err, gone).toBeInstanceOf(ConflictError);
+      } finally {
+        setBeforeMoveWriteForTesting(null);
+      }
+      expect(await wpRow(go.id), gone).toMatchObject({ project_id: from.id, parent_id: top.id });
+      expect((await wpRow(top.id))!.status, gone).toBe("doing");
+      expect((await listEvents(db, { project_id: from.id })).some((e) => e.action === "move_workpackages"), gone).toBe(false);
+    }
+  });
+
   it("move_workpackages via MCP and REST", async () => {
     const from = await owned("Old api");
     const to = await owned("New api");
