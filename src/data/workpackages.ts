@@ -1,11 +1,11 @@
-import type { Caller, PersonOut, PersonRefOut, ProjectRow, WorkpackageRow } from "../types";
+import type { Caller, PersonOut, PersonRefOut, ProjectRow, WorkpackageRow, WpOwnerWarning } from "../types";
 import { ConflictError, LIVE, NotFoundError, ValidationError, diffFields, eventStmt, eventStmtIfChanged, now, slugify } from "./util";
 import { activitySet, isSystem, projectActivityStmt, touchProject } from "./activity";
 import { dependsOnInput, issuesOf, recomputeScheduleStmts, scheduleBatch, storeSchedule, snapWp, type ScheduleIssue } from "./schedule";
 import { WP_CATEGORIES, checkCategory, checkHuman } from "./categories";
 import { reachStmts } from "./milestones";
 import { gateGuardStmt, gateGuardedBatch, gateLockedError, gatesEnforced, lockingGates, startGuard, startedReopens } from "./gates";
-import { personOuts, personRefInput, personRefOut, resolvePersonRef } from "./persons";
+import { ownerWarning, personOuts, personRefInput, personRefOut, resolvePersonRef } from "./persons";
 import {
   CLOSED_PROJECT_STATUSES,
   VERIFICATIONS,
@@ -84,7 +84,7 @@ export type WpOut = WorkpackageRow & {
 };
 
 /** Write result: the work package plus the schedule issues that concern it (spec F4). */
-export type WpWriteOut = WpOut & { warnings: Array<ScheduleIssue | StatusWarning> };
+export type WpWriteOut = WpOut & { warnings: Array<ScheduleIssue | StatusWarning | WpOwnerWarning> };
 
 const STATUSES = ["todo", "doing", "blocked", "waiting", "done", "dropped"];
 export const ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -505,7 +505,7 @@ export async function upsertWorkpackage(
   const closed = isClosedProjectStatus(project.status);
   const fields: Partial<Record<(typeof WRITE_COLS)[number], unknown>> = normalise(input);
   if (fields.status === "done" && fields.progress === undefined) fields.progress = 100;
-  const owner = await personRefInput(db, input.owner, "owner");
+  const owner = await personRefInput(db, input.owner, "owner", { initials: true });
   if (owner) {
     fields.owner_person_id = owner.person_id;
     fields.owner_text = owner.text;
@@ -518,6 +518,11 @@ export async function upsertWorkpackage(
 
   const existing = input.id ? await getWpAny(db, String(input.id)) : null;
   if (existing?.deleted_at) throw new NotFoundError(`workpackage ${existing.id} is in the trash; restore it first`);
+  // Owner that stayed text; re-sending the stored text is not news.
+  const ownerWarnings = (id: string): WpOwnerWarning[] =>
+    owner?.miss && !(existing && existing.owner_person_id === null && existing.owner_text === owner.text)
+      ? [{ ...ownerWarning("owner", owner.text!, owner.miss), entity: "workpackage", entity_id: id, related_id: "" }]
+      : [];
   if (existing) {
     if (existing.project_id !== projectId)
       throw new ValidationError(`workpackage ${existing.id} belongs to project ${existing.project_id}`);
@@ -581,7 +586,7 @@ export async function upsertWorkpackage(
     }
     if (!Object.keys(diff).length) {
       const { issues } = await recomputeScheduleStmts(db, projectId);
-      return { ...(await withPersonOuts(db, project, [existing]))[0], warnings: [...issuesOf(issues, existing.id), ...ownWarnings] };
+      return { ...(await withPersonOuts(db, project, [existing]))[0], warnings: [...issuesOf(issues, existing.id), ...ownWarnings, ...ownerWarnings(existing.id)] };
     }
     const schedule = await recomputeScheduleStmts(db, projectId, {
       wps: [snapWp(next as unknown as WorkpackageRow)],
@@ -649,7 +654,13 @@ export async function upsertWorkpackage(
       await storeSchedule(db, projectId);
       throw new ConflictError("version conflict", await getWp(db, existing.id));
     }
-    const warnings = [...issuesOf(schedule.issues, existing.id), ...ownWarnings, ...cascade.warnings, ...(await parentRuleWarnings(db, reopen))];
+    const warnings = [
+      ...issuesOf(schedule.issues, existing.id),
+      ...ownWarnings,
+      ...cascade.warnings,
+      ...(await parentRuleWarnings(db, reopen)),
+      ...ownerWarnings(existing.id),
+    ];
     return { ...(await getWpOut(db, project, existing.id)), warnings };
   }
 
@@ -754,7 +765,8 @@ export async function upsertWorkpackage(
     if (!VERSION_GUARD_FAILED.test(String((e as Error)?.message ?? e))) throw e;
     throw new ConflictError("version conflict", await movedRow(db, reopen.read));
   });
-  return { ...(await getWpOut(db, project, id)), warnings: [...issuesOf(schedule.issues, id), ...(await parentRuleWarnings(db, reopen))] };
+  const warnings = [...issuesOf(schedule.issues, id), ...(await parentRuleWarnings(db, reopen)), ...ownerWarnings(id)];
+  return { ...(await getWpOut(db, project, id)), warnings };
 }
 
 /** `rows`: the dropped sub-work packages as read (version guards); `after`: as written. */

@@ -7,7 +7,8 @@
  * op its guards, its write, its event, its activity and reachStmts, then the schedule statements. Any guard
  * that fails aborts the whole batch; Phase C maps the D1 message to the failing op.
  */
-import type { Caller, MilestoneRow, WorkpackageRow } from "../types";
+import type { Caller, MilestoneRow, WorkpackageRow, WpOwnerWarning } from "../types";
+import { initialsCandidates, matchInitials, ownerWarning, type ResolvedRef } from "./persons";
 import { requireAction, toolAction, type Action } from "../auth/permissions";
 import { isAgent } from "../auth/caller";
 import { ackLine } from "../mcp/ack";
@@ -153,7 +154,11 @@ export type NoDescription = {
   ops: number[];
   message: string;
 };
-export type ApplyWarning = (ScheduleIssue & { op: number | null }) | NoDescription | (StatusWarning & { op: number });
+export type ApplyWarning =
+  | (ScheduleIssue & { op: number | null })
+  | NoDescription
+  | (StatusWarning & { op: number })
+  | (WpOwnerWarning & { op: number });
 export type ApplyResult = { ops: Obj[]; warnings?: ApplyWarning[]; warnings_more?: number };
 
 type Plan = {
@@ -269,6 +274,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
   /** Stored rows the server changed → the first op that caused it. */
   const sideRows = new Map<string, number>();
   const statusWarnings: Array<StatusWarning & { op: number }> = [];
+  const ownerWarnings: Array<WpOwnerWarning & { op: number }> = [];
   const mss = new Map<string, Ms>();
   for (const m of mRes.results as Array<MilestoneRow & { latest: string | null }>)
     mss.set(m.id, { ...m, requires: [], unlocks: [], reached: m.reached_at !== null });
@@ -289,6 +295,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
       if (typeof v === "string" && v.trim()) personVals.add(v.trim());
   }
   const people = new Map<string, string | null>();
+  const sharedNames = new Set<string>();
   if (personVals.size) {
     const { results } = await db
       .prepare(
@@ -301,14 +308,30 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
       )
       .bind(JSON.stringify([...personVals].map((v) => [v, v.toLowerCase()])))
       .all<PersonHit>();
-    for (const r of results)
+    for (const r of results) {
       people.set(r.v, r.by_id ?? (r.v.includes("@") ? r.by_email : null) ?? (r.name_n === 1 ? r.by_name : null) ?? null);
+      if (r.name_n > 1) sharedNames.add(r.v);
+    }
   }
   const resolvePerson = (ref: string): { person_id: string | null; text: string | null } => {
     const v = ref.trim();
     if (!v) return { person_id: null, text: null };
     const id = people.get(v) ?? null;
     return id ? { person_id: id, text: null } : { person_id: null, text: v };
+  };
+
+  // Owners (and no other ref) also match initials: the live people are loaded once, only for a value still unmatched.
+  const unmatched = ops.some((op) => {
+    const v = typeof op.owner === "string" ? op.owner.trim() : "";
+    return !!v && !people.get(v) && !sharedNames.has(v);
+  });
+  const candidates = unmatched ? await initialsCandidates(db) : [];
+  const resolveOwner = (ref: string): ResolvedRef => {
+    const exact = resolvePerson(ref);
+    if (exact.text === null) return exact;
+    if (sharedNames.has(exact.text)) return { ...exact, miss: "ambiguous" };
+    const hit = matchInitials(candidates, exact.text);
+    return hit.person_id ? { person_id: hit.person_id, text: null } : { ...exact, miss: hit.miss };
   };
 
   // ---- Phase A, step 3: blocked_by wp:/ms: targets, one query.
@@ -576,13 +599,14 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
   function planWp(i: number, key: string | undefined, ref: string | undefined, input: Obj, opArgs: Obj, expectedVersion?: number): Plan {
     const fields: Obj = normaliseWp(input);
     if (fields.status === "done" && fields.progress === undefined) fields.progress = 100;
+    let owner: ResolvedRef | undefined;
     if (input.owner !== undefined) {
       const v = input.owner;
       if (v !== null && typeof v !== "string") throw new ValidationError("owner must be a person id, an email or a name");
       if (typeof v === "string" && v.trim().length > 200) throw new ValidationError("owner is longer than 200 characters");
-      const o = typeof v === "string" ? resolvePerson(v) : { person_id: null, text: null };
-      fields.owner_person_id = o.person_id;
-      fields.owner_text = o.text;
+      owner = typeof v === "string" ? resolveOwner(v) : { person_id: null, text: null };
+      fields.owner_person_id = owner.person_id;
+      fields.owner_text = owner.text;
     }
     let stakeholders: string[] | undefined;
     if (input.priority_stakeholders !== undefined) {
@@ -631,8 +655,14 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     if (existing?.deleted_at || foreign?.deleted_at) throw new NotFoundError(`workpackage ${id0} is in the trash; restore it first`);
     if (foreign) throw new ValidationError(`workpackage ${foreign.id} belongs to project ${foreign.project_id}`);
     const ts = now();
+    // Owner that stayed text; re-sending the stored text is not news.
+    const warnOwner = (id: string): void => {
+      if (!owner?.miss || (existing && existing.owner_person_id === null && existing.owner_text === owner.text)) return;
+      ownerWarnings.push({ op: i, ...ownerWarning("owner", owner.text!, owner.miss), entity: "workpackage", entity_id: id, related_id: "" });
+    };
 
     if (existing) {
+      warnOwner(existing.id);
       const known = sideRows.has(existing.id) ? readVersions.get(existing.id) : existing.version;
       if (expectedVersion !== undefined && expectedVersion !== known) throw new ConflictError("version conflict", existing);
       // A parent's todo or doing follows its sub-work packages: the rule's status is stored (and judged by the gate checks).
@@ -732,6 +762,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     const base = id0 ?? `${projectId}-${slugify(title)}`.slice(0, 63).replace(/-+$/, "");
     let id = base;
     for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    warnOwner(id);
     const row = {
       id, project_id: projectId, parent_id: null, title, description_md: null, status: "todo", blocked_by: null, progress: 0, weight: 1,
       effort_planned_pd: null, effort_actual_pd: null, start_date: null, end_date: null, actual_start: null, actual_end: null, code: null,
@@ -958,7 +989,8 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
   // ---- Result.
   const touched = new Set(plans.map((p) => p.id));
   const seen = new Set<string>();
-  const warnings: ApplyWarning[] = [];
+  // Cut like schedule warnings, but before them: a later call with the stored text does not bring these back.
+  const warnings: ApplyWarning[] = [...ownerWarnings];
   for (const s of schedule.issues) {
     if (!touched.has(s.entity_id) && !(s.related_id && touched.has(s.related_id))) continue;
     const k = `${s.code}|${s.entity}|${s.entity_id}|${s.related_id}`;

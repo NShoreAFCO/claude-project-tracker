@@ -317,6 +317,16 @@ export interface WriteWarning {
   fields?: string[];
 }
 
+/** An owner or sponsor value that matched no single person and was stored as text. `value` is what the caller sent. */
+export interface OwnerWarning extends WriteWarning {
+  code: "OWNER_NOT_FOUND" | "OWNER_AMBIGUOUS";
+  fields: ["owner" | "sponsor"];
+  value: string;
+}
+
+/** OwnerWarning of a work package write, shaped like the other warnings of that list. */
+export type WpOwnerWarning = OwnerWarning & { entity: "workpackage"; entity_id: string; related_id: "" };
+
 /** Event with the human behind it joined in, for history display ("mcp:Claude for Jane Doe"). */
 export type EventOut = EventRow & { person_name: string | null };
 
