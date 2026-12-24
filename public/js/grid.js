@@ -125,7 +125,10 @@ export function saveGridView(view, storage) {
   }
 }
 
-/** Filter as URL query params (`attention`, `cat`, `status`, `completed`, `tags`, `owner`); defaults are omitted. */
+/**
+ * Filter as URL query params (`attention`, `cat`, `status`, `completed`, `tags`, `owner`); defaults are omitted.
+ * `view=list` stays while the stored choice differs, else a reload would leave the list.
+ */
 export function filterToQuery(filter) {
   const p = new URLSearchParams();
   if (KPI_KEYS.includes(filter.kpi)) p.set("attention", filter.kpi);
@@ -135,7 +138,7 @@ export function filterToQuery(filter) {
   if (checkedTags(filter).length) p.set("tags", checkedTags(filter).join(","));
   if (filter.owner) p.set("owner", filter.owner);
   if (HEALTH_ORDER.includes(filter.health)) p.set("health", filter.health);
-  if (VIEWS.includes(filter.view) && filter.view !== DEFAULT_VIEW) p.set("view", filter.view);
+  if (VIEWS.includes(filter.view) && (filter.view !== DEFAULT_VIEW || loadGridView() !== DEFAULT_VIEW)) p.set("view", filter.view);
   return p;
 }
 

@@ -122,13 +122,27 @@ describe("grid view toggle", () => {
     expect(main.querySelectorAll("button.card-link").map((b: FEl) => b.textContent)).toEqual(["b", "c", "a", "d", "e", "f"].map((x) => "Project " + x));
   });
 
-  it("view=list in the URL wins over a stored cards choice, and the default stays out of the URL", () => {
+  it("view=list wins over a stored cards choice, survives a reload and leaves the choice alone", () => {
     store.setItem(gridViewKey(), "cards");
     const filter: any = { status: "", tag: "", category: "", owner: "" };
     expect(applyGridQuery(filter, new URLSearchParams("view=list"))).toBe(true);
-    expect(filterToQuery(filter).has("view")).toBe(false);
     renderGrid(main as any, { ...state, filter });
     expect(main.querySelectorAll("table.list-view")).toHaveLength(1);
+
+    // round trip: the address still says list, so a reload shows the list again
+    const q = filterToQuery(filter);
+    expect(q.get("view")).toBe("list");
+    const reloaded: any = { status: "", tag: "", category: "", owner: "" };
+    expect(applyGridQuery(reloaded, q)).toBe(true);
+    renderGrid(main as any, { ...state, filter: reloaded });
+    expect(main.querySelectorAll("table.list-view")).toHaveLength(1);
+    expect(store.m.get(gridViewKey())).toBe("cards");
+  });
+
+  it("view=list stays out of the URL with nothing or list stored", () => {
+    expect(filterToQuery({ view: "list" }).has("view")).toBe(false);
+    store.setItem(gridViewKey(), "list");
+    expect(filterToQuery({ view: "list" }).has("view")).toBe(false);
   });
 
   it("view=cards in the URL wins over a stored list choice", () => {

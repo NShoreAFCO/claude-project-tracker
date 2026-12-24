@@ -2210,7 +2210,7 @@ details.cat-empty[open] > summary.cat-head::before {
   display: grid;
   align-items: center;
   column-gap: 10px;
-  grid-template-columns: [fold] 36px [code] 66px [ttl] minmax(0, 1fr) [st] 104px [dt] 200px [own] 92px [pct] 130px;
+  grid-template-columns: [fold] 36px [code] 66px [ttl] minmax(0, 1fr) [st] 104px [dt] 200px [own] var(--tw-own-w, 92px) [pct] 130px;
 }
 .tw-head {
   font-size: 12px;
@@ -2430,6 +2430,13 @@ details.cat-empty[open] > summary.cat-head::before {
 }
 .tw-headrow {
   list-style: none;
+}
+/* a mid-width dialog: the owner column gives the title what it can spare ("Verantwortlich" still fits) */
+@container (max-width: 899px) {
+  .tw-head,
+  .tw-row {
+    --tw-own-w: 80px;
+  }
 }
 @container (max-width: 720px) {
   .tw-head {
@@ -2998,7 +3005,8 @@ dialog.fixed .modal-foot {
 }
 .list-view .health-reason {
   max-width: 36ch;
-  overflow-wrap: anywhere;
+  min-width: 22ch;
+  overflow-wrap: break-word;
 }
 .list-view .list-next-title {
   max-width: 24ch;
@@ -3007,7 +3015,7 @@ dialog.fixed .modal-foot {
   white-space: nowrap;
 }
 .list-view .progress-row {
-  min-width: 90px;
+  min-width: 150px;
 }
 .list-view td.empty {
   text-align: center;
