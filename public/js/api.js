@@ -8,9 +8,13 @@ export class ApiError extends Error {
   get isConflict() {
     return this.status === 409;
   }
-  /** Machine-readable reason of a refused transition (409 body `current.code`), e.g. PROJECT_CLOSED. */
+  /**
+   * Machine-readable reason of a refused transition (409 body `current.code`), e.g. PROJECT_CLOSED. A version
+   * conflict carries the stored row instead (it has a `version`); a work package's own `code` is no reason.
+   */
   get code() {
-    return this.body?.current?.code ?? null;
+    const current = this.body?.current;
+    return current?.version === undefined ? (current?.code ?? null) : null;
   }
   get isAuth() {
     return this.status === 401 || this.status === 403;
@@ -74,6 +78,8 @@ export const api = {
   deleteMilestone: (id) => request("DELETE", `/api/milestones/${encodeURIComponent(id)}`),
   recordDecision: (milestone_id, body) => request("POST", `/api/milestones/${encodeURIComponent(milestone_id)}/decisions`, body),
   gateOverride: (wp_id, reason) => request("POST", `/api/workpackages/${encodeURIComponent(wp_id)}/gate-override`, { reason }),
+  rescheduleWp: (wp_id, body) => request("POST", `/api/workpackages/${encodeURIComponent(wp_id)}/reschedule`, body),
+  sendBack: (wp_id, comment, expected_version) => request("POST", `/api/workpackages/${encodeURIComponent(wp_id)}/send-back`, { comment, expected_version }),
   createBaseline: (project_id, label) => request("POST", `/api/projects/${encodeURIComponent(project_id)}/baselines`, { label }),
 
   risks: (filter = {}) => request("GET", `/api/risks${q(filter)}`),
@@ -95,6 +101,7 @@ export const api = {
   // /my work
   // ready to close
   readyWps: (params = {}) => request("GET", `/api/workpackages/ready${q(params)}`),
+  reviewWps: (params = {}) => request("GET", `/api/workpackages/reviews${q(params)}`),
   // /ready to close
   /** Raw report fetch (pdf: a Blob; md/html: text). Throws ApiError, e.g. 503 pdf_unavailable. */
   report: async (id, format) => {

@@ -59,6 +59,7 @@ export const STRINGS: Record<string, Record<string, string>> = {
 
     "wpstatus.todo": "To Do",
     "wpstatus.doing": "In Progress",
+    "wpstatus.review": "Needs Review",
     "wpstatus.blocked": "Blocked",
     "wpstatus.waiting": "Waiting",
     "wpstatus.done": "Done",
@@ -146,6 +147,7 @@ export const STRINGS: Record<string, Record<string, string>> = {
 
     "wpstatus.todo": "Offen",
     "wpstatus.doing": "In Bearbeitung",
+    "wpstatus.review": "Wartet auf Prüfung",
     "wpstatus.blocked": "Blockiert",
     "wpstatus.waiting": "Wartend",
     "wpstatus.done": "Abgeschlossen",

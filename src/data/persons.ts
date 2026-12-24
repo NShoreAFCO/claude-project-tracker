@@ -1,4 +1,4 @@
-import type { Caller, PersonOut, PersonRefOut, PersonRow, Role } from "../types";
+import type { Caller, OwnerWarning, PersonOut, PersonRefOut, PersonRow, Role } from "../types";
 import { POLICY } from "../policy";
 import { requireAction } from "../auth/permissions";
 import {
@@ -160,11 +160,46 @@ async function bootstrapAdmin(db: D1Database, addr: string, p: PersonRow): Promi
   return getPerson(db, p.id);
 }
 
+/** Why a reference stayed text; set only when initials matching was asked for. */
+export type PersonMiss = "not_found" | "ambiguous";
+export type ResolvedRef = PersonRef & { miss?: PersonMiss };
+type InitialsCandidate = Pick<PersonRow, "id" | "name" | "display_name">;
+
+/** The one live person with these initials (case-insensitive), decided over loaded people. */
+export function matchInitials(people: readonly InitialsCandidate[], ref: string): { person_id: string | null; miss?: PersonMiss } {
+  const want = ref.trim().toUpperCase();
+  const hits = people.filter((p) => initials(p).toUpperCase() === want);
+  if (hits.length === 1) return { person_id: hits[0].id };
+  return { person_id: null, miss: hits.length ? "ambiguous" : "not_found" };
+}
+
+/** Every live person, as matchInitials needs them. */
+export async function initialsCandidates(db: D1Database): Promise<InitialsCandidate[]> {
+  return (await db.prepare("SELECT id, name, display_name FROM person WHERE deleted_at IS NULL").all<InitialsCandidate>()).results;
+}
+
+/** The warning for a value that stayed text. Names the field and the sent value, never the candidates. */
+export function ownerWarning(field: "owner" | "sponsor", value: string, miss: PersonMiss): OwnerWarning {
+  const why = miss === "ambiguous" ? "several people match" : "no person matches";
+  return {
+    code: miss === "ambiguous" ? "OWNER_AMBIGUOUS" : "OWNER_NOT_FOUND",
+    message: `${field} "${value}": ${why}; stored as text.`,
+    fields: [field],
+    value,
+  };
+}
+
 /**
  * A person reference from an API field: person id → email → exact name (case-insensitive) → free text.
+ * With `initials` (owner and sponsor only), initials that fit exactly one person follow the name, and a value that
+ * stays text says why in `miss`. Never turn it on for a field that decides who may act, verify or decide.
  * An ambiguous name stays text, so nothing is attributed to the wrong person. Deleted persons do not match.
  */
-export async function resolvePersonRef(db: D1Database, ref: string | null | undefined): Promise<PersonRef> {
+export async function resolvePersonRef(
+  db: D1Database,
+  ref: string | null | undefined,
+  opts: { initials?: boolean } = {},
+): Promise<ResolvedRef> {
   const v = typeof ref === "string" ? ref.trim() : "";
   if (!v) return { person_id: null, text: null };
   const byId = await db.prepare("SELECT id FROM person WHERE id = ? AND deleted_at IS NULL").bind(v).first<{ id: string }>();
@@ -181,8 +216,18 @@ export async function resolvePersonRef(db: D1Database, ref: string | null | unde
     .bind(v)
     .all<{ id: string }>();
   if (results.length === 1) return { person_id: results[0].id, text: null };
-  return { person_id: null, text: v };
+  if (!opts.initials) return { person_id: null, text: v };
+  if (results.length) return { person_id: null, text: v, miss: "ambiguous" };
+  const hit = matchInitials(await initialsCandidates(db), v);
+  return hit.person_id ? { person_id: hit.person_id, text: null } : { person_id: null, text: v, miss: hit.miss };
 }
+
+/**
+ * Whether an owner or sponsor value only re-sends the text already stored (edit forms send every field). Such a value
+ * is not matched by initials and gives no warning, so an unrelated edit never turns a stored text into a person.
+ */
+export const isStoredText = (stored: PersonRef | null, sent: unknown): boolean =>
+  !!stored && stored.person_id === null && !!stored.text && typeof sent === "string" && sent.trim() === stored.text;
 
 /**
  * A person-or-text API field (owner, sponsor, decision maker): undefined keeps the stored value, null or ""
@@ -192,11 +237,12 @@ export async function personRefInput(
   db: D1Database,
   v: unknown,
   field: string,
-): Promise<{ person_id: string | null; text: string | null } | undefined> {
+  opts: { initials?: boolean } = {},
+): Promise<ResolvedRef | undefined> {
   if (v === undefined) return undefined;
   if (v !== null && typeof v !== "string") throw new ValidationError(`${field} must be a person id, an email or a name`);
   if (typeof v === "string" && v.trim().length > 200) throw new ValidationError(`${field} is longer than 200 characters`);
-  return resolvePersonRef(db, v);
+  return resolvePersonRef(db, v, opts);
 }
 
 /** Chip data for the given person ids; persons in the trash are left out (events keep their name via person_name). */

@@ -3,12 +3,13 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { call, installTestKeys, testCaller, userJwt } from "./helpers";
 import { gatedPlan } from "./fixtures/gated-plan";
+import { STARTS } from "./fixtures/starts";
 import { createProject, getProjectDetail, setBeforeProjectWriteForTesting, updateProject } from "../src/data/projects";
 import { upsertWorkpackage } from "../src/data/workpackages";
 import { listMilestones, upsertMilestone } from "../src/data/milestones";
 import { logProgress, listEvents, setBeforeProgressWriteForTesting } from "../src/data/logs";
 import { deleteEntity } from "../src/data/entities";
-import { moveWorkpackages } from "../src/data/rules";
+import { moveWorkpackages, setBeforeMoveWriteForTesting } from "../src/data/rules";
 import { gateLockedWpIds, overrideGateLock, recordGateDecision, setBeforeDecisionWriteForTesting } from "../src/data/gates";
 import { setAfterScheduleReadForTesting } from "../src/data/schedule";
 import { mcpCaller, serviceCaller, userCaller } from "../src/auth/caller";
@@ -107,7 +108,7 @@ afterAll(async () => {
   setBeforeProgressWriteForTesting(null);
 });
 
-describe("gate lock", () => {
+describe.each(STARTS)("gate lock (start: %s)", (_name, start) => {
   it("WP2 stays locked until go on M1", async () => {
     const g = await gated();
     const before = (await listMilestones(db, g.p.id)).find((m) => m.id === g.m1)!;
@@ -117,7 +118,7 @@ describe("gate lock", () => {
     expect([...(await gateLockedWpIds(db, g.p.id)).keys()]).toEqual([g.wp2]);
 
     // MCP upsert_workpackage → 409 naming the gate
-    const r = await mcp("upsert_workpackage", { project_id: g.p.id, id: g.wp2, status: "doing" });
+    const r = await mcp("upsert_workpackage", { project_id: g.p.id, id: g.wp2, ...start });
     expect(r.isError).toBe(true);
     const err = body(r);
     expect(err.current.code).toBe("GATE_LOCKED");
@@ -148,9 +149,9 @@ describe("gate lock", () => {
     expect(after.decisions).toHaveLength(1);
     expect(after.decisions[0]).toMatchObject({ decision: "go", decided_by: { person_id: ids.dm, name: "dm" } });
     expect((await gateLockedWpIds(db, g.p.id)).size).toBe(0);
-    const ok = await mcp("upsert_workpackage", { project_id: g.p.id, id: g.wp2, status: "doing" });
+    const ok = await mcp("upsert_workpackage", { project_id: g.p.id, id: g.wp2, ...start });
     expect(ok.isError).toBeFalsy();
-    expect(body(ok).status).toBe("doing");
+    expect(body(ok).status).toBe(start.status);
   });
 
   it("dashboard override with reason succeeds and is in history", async () => {
@@ -174,7 +175,7 @@ describe("gate lock", () => {
     expect(JSON.parse(ev.diff_json!).gate_override_reason).toEqual([null, "Supplier slot only available this week"]);
     // agents may now work on it normally
     expect((await gateLockedWpIds(db, g.p.id)).has(g.wp2)).toBe(false);
-    const ok = await mcp("upsert_workpackage", { project_id: g.p.id, id: g.wp2, status: "doing" });
+    const ok = await mcp("upsert_workpackage", { project_id: g.p.id, id: g.wp2, ...start });
     expect(ok.isError).toBeFalsy();
     // a second override of a WP that is no longer locked is refused
     await expect(overrideGateLock(db, g.wp2, "again", EDITOR)).rejects.toMatchObject(conflict("GATE_NOT_LOCKED"));
@@ -200,7 +201,7 @@ describe("gate lock", () => {
     const c = await upsertWorkpackage(db, p.id, { title: "c" }, SYS);
     const m = await upsertMilestone(db, p.id, { title: "M", requires: [a.id], unlocks: [b.id, c.id] }, SYS);
     await upsertWorkpackage(db, p.id, { id: a.id, status: "done" }, SYS);
-    await upsertWorkpackage(db, p.id, { id: b.id, status: "doing" }, SYS);
+    await upsertWorkpackage(db, p.id, { id: b.id, ...start }, SYS);
     expect((await listMilestones(db, p.id))[0].reached_at).not.toBeNull();
     expect((await gateLockedWpIds(db, p.id)).size).toBe(0);
 
@@ -208,10 +209,10 @@ describe("gate lock", () => {
     expect([...(await gateLockedWpIds(db, p.id)).keys()]).toEqual([c.id]);
     const bot = await agent("user@example.com");
     expect((await upsertWorkpackage(db, p.id, { id: b.id, status: "done" }, bot)).status).toBe("done");
-    await expect(upsertWorkpackage(db, p.id, { id: c.id, status: "doing" }, bot)).rejects.toMatchObject(conflict("GATE_LOCKED"));
+    await expect(upsertWorkpackage(db, p.id, { id: c.id, ...start }, bot)).rejects.toMatchObject(conflict("GATE_LOCKED"));
     // a todo → blocked detour does not unlock it: blocked without progress is still unstarted
     await upsertWorkpackage(db, p.id, { id: c.id, status: "blocked", blocked_by: "ext:supplier" }, bot);
-    await expect(upsertWorkpackage(db, p.id, { id: c.id, status: "doing" }, bot)).rejects.toMatchObject(conflict("GATE_LOCKED"));
+    await expect(upsertWorkpackage(db, p.id, { id: c.id, ...start }, bot)).rejects.toMatchObject(conflict("GATE_LOCKED"));
     // the detail read flags the lock
     const detail = await getProjectDetail(db, p.id);
     const node = detail.workpackages.find((w) => w.id === c.id)!;
@@ -228,7 +229,7 @@ describe("gate lock", () => {
       setAfterScheduleReadForTesting(null);
       await recordGateDecision(db, g.m1, { decision: "hold", note_md: "re-check supplier" }, DM);
     });
-    await expect(upsertWorkpackage(db, g.p.id, { id: g.wp2, status: "doing" }, bot)).rejects.toMatchObject(conflict("GATE_LOCKED"));
+    await expect(upsertWorkpackage(db, g.p.id, { id: g.wp2, ...start }, bot)).rejects.toMatchObject(conflict("GATE_LOCKED"));
     const row = await wpRow(g.wp2);
     expect(row.status).toBe("todo");
     expect(row.version).toBe(1);
@@ -251,12 +252,107 @@ describe("gate lock", () => {
     expect((await gateLockedWpIds(db, g.p.id)).has(g.wp2)).toBe(false);
   });
 
+  /** Everything a follow-up move may write in the given projects. */
+  const stored = async (...pids: string[]) => {
+    const inProjects = "IN (SELECT value FROM json_each(?))";
+    const res = await db.batch(
+      [
+        `SELECT * FROM workpackage WHERE project_id ${inProjects} ORDER BY id`,
+        `SELECT * FROM event WHERE project_id ${inProjects} ORDER BY id`,
+        `SELECT * FROM project_link WHERE to_project_id ${inProjects} ORDER BY from_project_id`,
+        `SELECT * FROM project WHERE id ${inProjects} ORDER BY id`,
+        `SELECT l.* FROM milestone_link l JOIN milestone m ON m.id = l.milestone_id WHERE m.project_id ${inProjects} ORDER BY 1, 2, 3`,
+      ].map((sql) => db.prepare(sql).bind(JSON.stringify(pids))),
+    );
+    return res.map((r) => r.results);
+  };
+  const eventsOf = async (pid: string, id: string) => (await listEvents(db, { project_id: pid })).filter((e) => e.entity_id === id);
+
+  it("an agent moves started work away from parents that the move itself locks again", async () => {
+    const p = await createProject(db, { title: `Move source ${++n}`, owner: "Owner" }, SYS);
+    const to = await createProject(db, { title: `Move target ${++n}`, owner: "Owner" }, SYS);
+    const add = async (input: Record<string, unknown>) => (await upsertWorkpackage(db, p.id, { title: `w${++n}`, ...input }, SYS)).id;
+    const open = await add({});
+    const root = await add({});
+    const c = await add({ parent_id: root });
+    const root2 = await add({});
+    const c2 = await add({ parent_id: root2 });
+    const stays = await add({ parent_id: root2, depends_on: [c] });
+    for (const id of [c, c2]) await upsertWorkpackage(db, p.id, { id, ...start }, SYS);
+    await upsertMilestone(db, p.id, { title: "G", gate: true, requires: [open], unlocks: [root, root2] }, SYS);
+    expect((await gateLockedWpIds(db, p.id)).size).toBe(0);
+    const before = await Promise.all([root, root2].map(wpRow));
+    expect(before.map((w) => w.status)).toEqual(["doing", "doing"]);
+
+    const bot = await agent("user@example.com");
+    expect((await moveWorkpackages(db, p.id, to.id, [c], bot)).moved).toEqual([c]);
+    expect(await wpRow(c)).toMatchObject({ project_id: to.id, parent_id: null, status: start.status });
+    // the parent left without started work is unstarted, so its gate holds it again: one versioned change, one event
+    expect(await wpRow(root)).toMatchObject({ project_id: p.id, status: "todo", version: before[0].version + 1 });
+    expect((await eventsOf(p.id, root)).filter((e) => e.summary?.includes("follows its sub-work packages") && e.actor === bot.actor)).toHaveLength(1);
+    expect([...(await gateLockedWpIds(db, p.id)).keys()]).toEqual([root]);
+
+    // a sub-work package that stays is locked with its parent; the moved one is not
+    expect((await moveWorkpackages(db, p.id, to.id, [c2], bot)).moved).toEqual([c2]);
+    expect(await wpRow(c2)).toMatchObject({ project_id: to.id, status: start.status });
+    expect((await wpRow(root2)).status).toBe("todo");
+    expect([...(await gateLockedWpIds(db, p.id)).keys()].sort()).toEqual([root, root2, stays].sort());
+    expect((await gateLockedWpIds(db, to.id)).size).toBe(0);
+    await expect(moveWorkpackages(db, p.id, to.id, [stays], bot)).rejects.toMatchObject(conflict("GATE_LOCKED"));
+  });
+
+  it("several work packages move from below several parents in one call", async () => {
+    const p = await createProject(db, { title: `Move source ${++n}`, owner: "Owner" }, SYS);
+    const to = await createProject(db, { title: `Move target ${++n}`, owner: "Owner" }, SYS);
+    const add = async (input: Record<string, unknown>) => (await upsertWorkpackage(db, p.id, { title: `w${++n}`, ...input }, SYS)).id;
+    const open = await add({});
+    const roots = [await add({}), await add({})];
+    const kids = [await add({ parent_id: roots[0] }), await add({ parent_id: roots[1] }), await add({ parent_id: roots[1] })];
+    const stays = await add({ depends_on: [kids[0]] });
+    for (const id of kids.slice(0, 2)) await upsertWorkpackage(db, p.id, { id, ...start }, SYS);
+    await upsertMilestone(db, p.id, { title: "G", gate: true, requires: [open], unlocks: roots }, SYS);
+
+    const res = await moveWorkpackages(db, p.id, to.id, kids, await agent("user@example.com"));
+    expect(res.moved.sort()).toEqual([...kids].sort());
+    for (const id of kids) expect(await wpRow(id)).toMatchObject({ project_id: to.id, parent_id: null });
+    for (const id of roots) expect((await wpRow(id)).status).toBe("todo");
+    expect((await wpRow(stays)).depends_on).toBe("[]");
+    expect([...(await gateLockedWpIds(db, p.id)).keys()].sort()).toEqual([...roots].sort());
+  });
+
+  it("a gate that closes between an agent's read and its move refuses the whole move", async () => {
+    const p = await createProject(db, { title: `Move source ${++n}`, owner: "Owner" }, SYS);
+    const to = await createProject(db, { title: `Move target ${++n}`, owner: "Owner" }, SYS);
+    const add = async (input: Record<string, unknown>) => (await upsertWorkpackage(db, p.id, { title: `w${++n}`, ...input }, SYS)).id;
+    const open = await add({});
+    const root = await add({});
+    const c = await add({ parent_id: root });
+    const idle = await add({});
+    await add({ depends_on: [c] });
+    await upsertWorkpackage(db, p.id, { id: c, ...start }, SYS);
+    let before: unknown;
+    setBeforeMoveWriteForTesting(async () => {
+      await upsertMilestone(db, p.id, { title: "G", gate: true, requires: [open], unlocks: [idle] }, SYS);
+      before = await stored(p.id, to.id);
+    });
+    try {
+      await expect(moveWorkpackages(db, p.id, to.id, [c, idle], await agent("user@example.com"))).rejects.toMatchObject({
+        status: 409,
+        message: "work packages or the target project changed meanwhile; nothing was moved",
+      });
+    } finally {
+      setBeforeMoveWriteForTesting(null);
+    }
+    expect(await stored(p.id, to.id)).toEqual(before);
+    expect((await wpRow(root)).status).toBe("doing");
+  });
+
   it("policy gates.require_decision=false: gates unlock when reached", async () => {
     const g = await gated();
     POLICY.gates.require_decision = false;
     try {
       expect((await gateLockedWpIds(db, g.p.id)).size).toBe(0);
-      expect((await upsertWorkpackage(db, g.p.id, { id: g.wp2, status: "doing" }, await agent("user@example.com"))).status).toBe("doing");
+      expect((await upsertWorkpackage(db, g.p.id, { id: g.wp2, ...start }, await agent("user@example.com"))).status).toBe(start.status);
     } finally {
       POLICY.gates.require_decision = true;
     }
@@ -555,7 +651,7 @@ describe("gate fix round 1", () => {
     expect((await getProjectDetail(db, g.p.id)).project.decision_maker).toMatchObject({ name: "dm" });
   });
 
-  it("sub-WP of a locked WP is locked for agents", async () => {
+  it.each(STARTS)("sub-WP of a locked WP is locked for agents (start: %s)", async (_name, start) => {
     const g = await gated();
     const bot = await agent("user@example.com");
     const child = await upsertWorkpackage(db, g.p.id, { title: "WP2 child", parent_id: g.wp2 }, SYS);
@@ -563,7 +659,7 @@ describe("gate fix round 1", () => {
     const locks = await gateLockedWpIds(db, g.p.id);
     expect([...locks.keys()].sort()).toEqual([g.wp2, child.id, grand.id].sort());
     expect(locks.get(grand.id)).toEqual({ milestone_id: g.m1, title: "M1" });
-    for (const patch of [{ status: "doing" }, { status: "done" }, { progress: 30 }])
+    for (const patch of [start, { status: "done" }, { progress: 30 }])
       await expect(upsertWorkpackage(db, g.p.id, { id: grand.id, ...patch }, bot)).rejects.toMatchObject(conflict("GATE_LOCKED"));
     await expect(logProgress(db, { project_id: g.p.id, summary: "x", workpackage_id: child.id, progress: 10 }, bot)).rejects.toMatchObject(
       conflict("GATE_LOCKED"),
@@ -571,14 +667,14 @@ describe("gate fix round 1", () => {
     await expect(logProgress(db, { project_id: g.p.id, summary: "x", workpackage_id: child.id }, bot)).rejects.toMatchObject(conflict("GATE_LOCKED"));
     expect((await logProgress(db, { project_id: g.p.id, summary: "x", workpackage_id: child.id, note: true }, bot)).workpackage!.status).toBe("todo");
     // creating a started sub-WP, or moving a started WP under the locked one, is refused; a todo sub-WP is fine
-    await expect(upsertWorkpackage(db, g.p.id, { title: "new", parent_id: g.wp2, status: "doing" }, bot)).rejects.toMatchObject(
+    await expect(upsertWorkpackage(db, g.p.id, { title: "new", parent_id: g.wp2, ...start }, bot)).rejects.toMatchObject(
       conflict("GATE_LOCKED"),
     );
     await expect(upsertWorkpackage(db, g.p.id, { title: "new", parent_id: child.id, progress: 5 }, bot)).rejects.toMatchObject(
       conflict("GATE_LOCKED"),
     );
     expect((await upsertWorkpackage(db, g.p.id, { title: "new todo", parent_id: g.wp2 }, bot)).status).toBe("todo");
-    const started = await upsertWorkpackage(db, g.p.id, { title: "started elsewhere", status: "doing" }, SYS);
+    const started = await upsertWorkpackage(db, g.p.id, { title: "started elsewhere", ...start }, SYS);
     await expect(upsertWorkpackage(db, g.p.id, { id: started.id, parent_id: g.wp2 }, bot)).rejects.toMatchObject(conflict("GATE_LOCKED"));
     // taking a sub-WP out of the locked subtree would lift its lock
     await expect(upsertWorkpackage(db, g.p.id, { id: grand.id, parent_id: null }, bot)).rejects.toMatchObject(conflict("GATE_LOCKED"));
@@ -588,18 +684,18 @@ describe("gate fix round 1", () => {
       setAfterScheduleReadForTesting(null);
       await recordGateDecision(db, g.m1, { decision: "hold", note_md: "re-check" }, DM);
     });
-    await expect(upsertWorkpackage(db, g.p.id, { title: "raced", parent_id: g.wp2, status: "doing" }, bot)).rejects.toMatchObject(
+    await expect(upsertWorkpackage(db, g.p.id, { title: "raced", parent_id: g.wp2, ...start }, bot)).rejects.toMatchObject(
       conflict("GATE_LOCKED"),
     );
     expect(await db.prepare("SELECT 1 FROM workpackage WHERE title = 'raced' AND project_id = ?").bind(g.p.id).first()).toBeNull();
     // after go the subtree is free
     await recordGateDecision(db, g.m1, { decision: "go" }, DM);
-    expect((await upsertWorkpackage(db, g.p.id, { id: grand.id, status: "doing" }, bot)).status).toBe("doing");
+    expect((await upsertWorkpackage(db, g.p.id, { id: grand.id, ...start }, bot)).status).toBe(start.status);
   });
 
-  it("dashboard start of a locked WP without override → 409, with override → ok", async () => {
+  it.each(STARTS)("dashboard start of a locked WP without override → 409, with override → ok (start: %s)", async (_name, start) => {
     const g = await gated();
-    const err = await upsertWorkpackage(db, g.p.id, { id: g.wp2, status: "doing" }, EDITOR).catch((e) => e);
+    const err = await upsertWorkpackage(db, g.p.id, { id: g.wp2, ...start }, EDITOR).catch((e) => e);
     expect(err).toMatchObject(conflict("GATE_LOCKED"));
     expect(err.current.override_endpoint).toBe(`POST /api/workpackages/${g.wp2}/gate-override`);
     // a person gets no agent instructions
@@ -613,7 +709,7 @@ describe("gate fix round 1", () => {
     const jwt = await userJwt();
     const res = await call(`/api/workpackages/${g.wp2}`, {
       method: "PATCH",
-      body: JSON.stringify({ project_id: g.p.id, status: "doing" }),
+      body: JSON.stringify({ project_id: g.p.id, ...start }),
       jwt,
     });
     expect(res.status).toBe(409);
@@ -623,7 +719,7 @@ describe("gate fix round 1", () => {
     expect((await upsertWorkpackage(db, g.p.id, { id: g.wp2, description_md: "notes" }, EDITOR)).description_md).toBe("notes");
     // with an override the start goes through
     await overrideGateLock(db, g.wp2, "customer needs the prototype early", EDITOR);
-    expect((await upsertWorkpackage(db, g.p.id, { id: g.wp2, status: "doing" }, EDITOR)).status).toBe("doing");
+    expect((await upsertWorkpackage(db, g.p.id, { id: g.wp2, ...start }, EDITOR)).status).toBe(start.status);
   });
 
   it("agent progress log that leaves status and progress unchanged is still guarded in the batch", async () => {

@@ -2,6 +2,7 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { testCaller } from "./helpers";
+import { STARTS } from "./fixtures/starts";
 import { mcpApiHandler } from "../src/mcp/server";
 import { createProject } from "../src/data/projects";
 import { upsertWorkpackage } from "../src/data/workpackages";
@@ -443,9 +444,9 @@ describe("apply_changes: refusals", () => {
     expect(out.message).toContain(" -> ");
   });
 
-  it("gate lock: (a) start a locked WP, (b) progress under a locked parent", async () => {
+  it.each(STARTS)("gate lock: (a) start a locked WP, (b) progress under a locked parent (start: %s)", async (_name, start) => {
     const g = await gatedProject();
-    const out = await refused(g.pid, [{ op: "wp", id: g.c, title: "C2" }, { op: "wp", id: g.b1, status: "doing" }], "GATE_LOCKED", 1, "conflict");
+    const out = await refused(g.pid, [{ op: "wp", id: g.c, title: "C2" }, { op: "wp", id: g.b1, ...start }], "GATE_LOCKED", 1, "conflict");
     expect(out.current.gates[0].milestone_id).toBe(g.g);
     await refused(g.pid, [{ op: "wp", id: g.b1, progress: 10 }], "GATE_LOCKED", 0);
     // doing on the parent b itself starts nothing: it stores the rule's todo (no started sub-WP), and b stays locked
@@ -455,21 +456,21 @@ describe("apply_changes: refusals", () => {
     expect([...(await gateLockedWpIds(db, g.pid)).keys()].sort()).toEqual([g.b, g.b1].sort());
   });
 
-  it("gate lock: (c) a gate created by an earlier op locks a later start; (d) start, then gate, is allowed", async () => {
+  it.each(STARTS)("gate lock: (c) a gate created by an earlier op locks a later start; (d) start, then gate, is allowed (start: %s)", async (_name, start) => {
     const g = await gatedProject();
-    await refused(g.pid, [{ op: "ms", title: "New gate", gate: true, requires: [g.a], unlocks: [g.c] }, { op: "wp", id: g.c, status: "doing" }], "GATE_LOCKED", 1);
+    await refused(g.pid, [{ op: "ms", title: "New gate", gate: true, requires: [g.a], unlocks: [g.c] }, { op: "wp", id: g.c, ...start }], "GATE_LOCKED", 1);
     let seen: Map<string, unknown> | null = null;
     setAfterPlanForTesting((l) => (seen = l));
-    await apply(g.pid, [{ op: "wp", id: g.c, status: "doing" }, { op: "ms", title: "New gate", gate: true, requires: [g.a], unlocks: [g.c] }]);
-    expect((await row(g.c)).status).toBe("doing");
+    await apply(g.pid, [{ op: "wp", id: g.c, ...start }, { op: "ms", title: "New gate", gate: true, requires: [g.a], unlocks: [g.c] }]);
+    expect((await row(g.c)).status).toBe(start.status);
     // Overlay parity: the lock set after the call equals the stored one.
     expect([...seen!.keys()].sort()).toEqual([...(await gateLockedWpIds(db, g.pid)).keys()].sort());
   });
 
-  it("gate lock: (e) reparenting a WP locked through its ancestor; (f) a started WP under a locked parent", async () => {
+  it.each(STARTS)("gate lock: (e) reparenting a WP locked through its ancestor; (f) a started WP under a locked parent (start: %s)", async (_name, start) => {
     const g = await gatedProject();
     await refused(g.pid, [{ op: "wp", id: g.b1, parent_id: g.c }], "GATE_LOCKED", 0);
-    await refused(g.pid, [{ op: "wp", title: "New started", status: "doing", parent_id: g.b }], "GATE_LOCKED", 0);
+    await refused(g.pid, [{ op: "wp", title: "New started", ...start, parent_id: g.b }], "GATE_LOCKED", 0);
     await refused(g.pid, [{ op: "wp", id: g.s, parent_id: g.b }], "GATE_LOCKED", 0);
     let seen: Map<string, unknown> | null = null;
     setAfterPlanForTesting((l) => (seen = l));
@@ -477,14 +478,14 @@ describe("apply_changes: refusals", () => {
     expect([...seen!.keys()].sort()).toEqual([...(await gateLockedWpIds(db, g.pid)).keys()].sort());
   });
 
-  it("a gate reached inside the call (go recorded before) lets a later op start its unlocked WP", async () => {
+  it.each(STARTS)("a gate reached inside the call (go recorded before) lets a later op start its unlocked WP (start: %s)", async (_name, start) => {
     const g = await gatedProject();
     await recordGateDecision(db, g.g, { decision: "go" }, await DM());
     let seen: Map<string, unknown> | null = null;
     setAfterPlanForTesting((l) => (seen = l));
     const before = (await events(g.pid)).length;
-    await apply(g.pid, [{ op: "wp", id: g.a, status: "done" }, { op: "wp", id: g.b1, status: "doing" }]);
-    expect((await row(g.b1)).status).toBe("doing");
+    await apply(g.pid, [{ op: "wp", id: g.a, status: "done" }, { op: "wp", id: g.b1, ...start }]);
+    expect((await row(g.b1)).status).toBe(start.status);
     expect((await row(g.b)).status).toBe("doing");
     const ev = (await events(g.pid)).slice(before).filter((e) => e.entity !== "project");
     expect(ev.map((e) => `${e.entity}/${e.action}/${e.entity_id === g.b ? "b" : ""}`)).toEqual([
@@ -651,7 +652,7 @@ describe("apply_changes: rollback and races", () => {
     expect(text).not.toContain("Foreign title");
   });
 
-  it("a hold recorded meanwhile: 403 for an unlock removal, GATE_LOCKED for a start (the SQL guard fires)", async () => {
+  it.each(STARTS)("a hold recorded meanwhile: 403 for an unlock removal, GATE_LOCKED for a start (the SQL guard fires) (start: %s)", async (_name, start) => {
     const g = await gatedProject();
     const c2 = await wp(g.pid, { code: "C2", title: "Second unlock" });
     await upsertMilestone(db, g.pid, { id: g.g, unlocks: [g.b, c2] }, SYS);
@@ -667,7 +668,7 @@ describe("apply_changes: rollback and races", () => {
     await refused(g.pid, [...ops, { op: "ms", id: g.g, unlocks: [g.b] }], "forbidden", 4, "forbidden", true);
     await recordGateDecision(db, g.g, { decision: "go" }, dm);
     setAfterScheduleReadForTesting(hold);
-    await refused(g.pid, [{ op: "wp", title: "n1" }, { op: "wp", title: "n2" }, { op: "wp", id: c2, status: "doing" }], "GATE_LOCKED", 2, "conflict", true);
+    await refused(g.pid, [{ op: "wp", title: "n1" }, { op: "wp", title: "n2" }, { op: "wp", id: c2, ...start }], "GATE_LOCKED", 2, "conflict", true);
   });
 
   it("a project closed meanwhile: PROJECT_CLOSED, nothing stored", async () => {

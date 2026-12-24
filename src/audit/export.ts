@@ -1,4 +1,5 @@
 import type { BranchRow, ContextDocRow, Env, EventRow, ProjectRow, ScoreRow, TokenCostRow, WorkpackageRow, MilestoneRow } from "../types";
+import { withoutCommand } from "../data/internal";
 import { LIVE, now } from "../data/util";
 import {
   commitFiles,
@@ -95,7 +96,7 @@ export async function buildSnapshot(db: D1Database): Promise<string> {
     links.set(l.milestone_id, e);
   }
   const milestones = group((ms.results as MilestoneRow[]).map((m) => ({ ...m, ...(links.get(m.id) ?? { requires: [], unlocks: [] }) })));
-  const wps = group(w.results as WorkpackageRow[]);
+  const wps = group((w.results as WorkpackageRow[]).map(withoutCommand));
   const branches = group(b.results as BranchRow[]);
   const scores = group(s.results as ScoreRow[]);
   const costs = group(t.results as TokenCostRow[]);

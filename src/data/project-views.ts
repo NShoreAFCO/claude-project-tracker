@@ -1,3 +1,4 @@
+import { isPaused } from "./paused";
 import type { getProjectDetail } from "./projects";
 import { LIVE, NotFoundError, ValidationError, now } from "./util";
 
@@ -31,7 +32,8 @@ export async function resolveWpCode(db: D1Database, projectId: string, code: str
 }
 
 const flatten = (nodes: WpNode[]): WpNode[] => nodes.flatMap((n) => [n, ...flatten(n.children as WpNode[])]);
-const isOverdue = (w: WpNode, today: string) => w.status !== "done" && w.status !== "dropped" && !!w.end_date && w.end_date < today;
+const isOverdue = (w: WpNode, today: string) =>
+  w.status !== "done" && w.status !== "dropped" && !!w.end_date && w.end_date < today && !isPaused(w, today);
 
 const ownerLabel = (o: WpNode["effective_owner"]) => (o && "initials" in o ? o.initials : (o?.text ?? null));
 
@@ -49,6 +51,7 @@ const outlineRow = (w: WpNode, today: string) => ({
   overdue: isOverdue(w, today),
   blocked_by: w.blocked_by,
   waiting_reason: w.waiting_reason,
+  waiting_until: w.waiting_until,
   gate_locked: w.gate_locked,
   version: w.version,
 });
@@ -121,7 +124,7 @@ export function shapeProjectDetail(detail: Detail, opts: ProjectViewOptions = {}
     const rows = status ? items.filter((w) => status.includes(w.status)) : items;
     return { project: header(detail), progress: detail.progress, workpackages: rows.map((w) => outlineRow(w, today)) };
   }
-  const counts = { items: items.length, todo: 0, doing: 0, blocked: 0, waiting: 0, done: 0, dropped: 0, overdue: 0 };
+  const counts = { items: items.length, todo: 0, doing: 0, review: 0, blocked: 0, waiting: 0, done: 0, dropped: 0, overdue: 0 };
   for (const w of items) {
     counts[w.status]++;
     if (isOverdue(w, today)) counts.overdue++;

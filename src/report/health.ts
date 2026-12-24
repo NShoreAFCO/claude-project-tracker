@@ -1,3 +1,5 @@
+import { isPaused } from "../data/paused";
+
 export type HealthState = "on_hold" | "late" | "at_risk" | "stalled" | "on_track";
 
 export type HealthReason =
@@ -29,6 +31,7 @@ export type HealthFacts = {
     title: string;
     status: string;
     end_date: string | null;
+    waiting_until?: string | null;
   }>;
   high_risks: Array<{ title: string; score: number }>;
   stale: boolean;
@@ -243,7 +246,7 @@ function atRiskReasons(
   }
 
   for (const workpackage of facts.workpackages) {
-    if (!isOpenWp(workpackage.status) || workpackage.end_date === null) continue;
+    if (!isOpenWp(workpackage.status) || workpackage.end_date === null || isPaused(workpackage, today)) continue;
     const days = daysBetween(workpackage.end_date, today);
     if (Number.isFinite(days) && days > fallbackWpLateDays) {
       reasons.push({

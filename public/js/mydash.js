@@ -72,7 +72,7 @@ function renderRow(kind, row, gateKind) {
     ),
     h("td", row.project_title),
     h("td", t(`status.${row.status}`)),
-    h("td", fmtDate(row.end_date), lateChip(lateness(row.end_date, row.status))),
+    h("td", fmtDate(row.end_date), lateChip(lateness(row.end_date, row.status, undefined, { until: row.waiting_until }))),
     h("td", personName(row.effective_owner)),
   );
 }

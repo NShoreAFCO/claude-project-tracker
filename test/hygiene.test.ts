@@ -96,7 +96,8 @@ describe("F12 target date rule (policy.target_date_required_categories)", () => 
     // With a date at creation it starts active.
     const dated = await createProject(db, { title: "R52 dated", owner: "Owner", category: cat, target_date: "2027-01-31" }, SYS);
     expect(dated.status).toBe("active");
-    expect(dated.warnings).toEqual([]);
+    // Nothing about activation; the text owner matches no person.
+    expect(dated.warnings.map((w) => w.code)).toEqual(["OWNER_NOT_FOUND"]);
   });
 
   it("bites only on activation: legacy active projects stay editable; other categories need no date", async () => {

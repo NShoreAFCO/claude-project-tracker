@@ -37,7 +37,18 @@ export interface Env {
 
 export type ProjectStatus = "idea" | "active" | "on_hold" | "done" | "abandoned";
 export type ProjectOrigin = "claude-web" | "claude-code" | "manual" | "mixed";
-export type WpStatus = "todo" | "doing" | "blocked" | "waiting" | "done" | "dropped";
+/** Every work package status (the one list: input checks, schemas and counts use it). */
+export const WP_STATUSES = ["todo", "doing", "review", "blocked", "waiting", "done", "dropped"] as const;
+export type WpStatus = (typeof WP_STATUSES)[number];
+/** Statuses that say the work has started, whatever the progress. */
+export const STARTED_WP_STATUSES = ["doing", "review", "done"] as const satisfies readonly WpStatus[];
+/**
+ * Started statuses that count for the gate lock whatever is below the work package: a person or agent set them. A
+ * parent's `doing` may come from the parent rule, so there it counts only with started work below it.
+ */
+export const SET_STARTED_WP_STATUSES = ["review", "done"] as const satisfies readonly WpStatus[];
+export const isStartedStatus = (s: unknown): boolean => (STARTED_WP_STATUSES as readonly unknown[]).includes(s);
+export const isSetStartedStatus = (s: unknown): boolean => (SET_STARTED_WP_STATUSES as readonly unknown[]).includes(s);
 export type BranchKind = "branch" | "fork" | "worktree";
 export type BranchStatus = "open" | "merged" | "closed" | "abandoned" | "stale";
 export type OwnerKind = "project" | "workpackage" | "branch";
@@ -134,6 +145,12 @@ export interface WorkpackageRow {
   blocked_since: string | null;
   /** Optional reason for a deferral (`waiting`); cleared when it leaves `waiting`. */
   waiting_reason: string | null;
+  /** YYYY-MM-DD to check back on a `waiting` WP. */
+  waiting_until?: string | null;
+  /** Review: who checks (person id), what to check (Markdown), and one command line to copy (internal: never for viewers). */
+  reviewer_person_id?: string | null;
+  review_check_md?: string | null;
+  review_command?: string | null;
   /** Deliverable (short text) and acceptance criteria (Markdown), spec F2. */
   deliverable?: string | null;
   acceptance_criteria_md?: string | null;
@@ -316,6 +333,16 @@ export interface WriteWarning {
   message: string;
   fields?: string[];
 }
+
+/** An owner or sponsor value that matched no single person and was stored as text. `value` is what the caller sent. */
+export interface OwnerWarning extends WriteWarning {
+  code: "OWNER_NOT_FOUND" | "OWNER_AMBIGUOUS";
+  fields: ["owner" | "sponsor"];
+  value: string;
+}
+
+/** OwnerWarning of a work package write, shaped like the other warnings of that list. */
+export type WpOwnerWarning = OwnerWarning & { entity: "workpackage"; entity_id: string; related_id: "" };
 
 /** Event with the human behind it joined in, for history display ("mcp:Claude for Jane Doe"). */
 export type EventOut = EventRow & { person_name: string | null };

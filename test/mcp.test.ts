@@ -47,7 +47,7 @@ describe("MCP server", () => {
     expect(r.result.instructions.length).toBeLessThanOrEqual(1000);
   });
 
-  it("lists all 30 tools", async () => {
+  it("lists all 32 tools", async () => {
     const r = await rpc("tools/list");
     const names = r.result.tools.map((t: { name: string }) => t.name).sort();
     expect(names).toEqual(
@@ -65,6 +65,7 @@ describe("MCP server", () => {
         "get_project",
         "link_branch",
         "list_context",
+        "list_my_workpackages",
         "list_persons",
         "list_projects",
         "list_risks",
@@ -121,7 +122,7 @@ describe("MCP server", () => {
     const card = listed.find((x: { id: string }) => x.id === p.id);
     expect([card.category, card.wp_counts, card.next_milestone.title]).toEqual([
       pcat,
-      { open: 1, in_progress: 0, waiting_blocked: 0, done: 0 },
+      { open: 1, in_progress: 0, in_review: 0, waiting_blocked: 0, done: 0 },
       "Lab done",
     ]);
     const del = await call("delete_entity", { kind: "milestone", id: m.id, confirm: true });

@@ -5,6 +5,7 @@ import { dispatch, installFakeDom, type FDoc, type FEl } from "./fake-dom";
 const api = vi.hoisted(() => ({
   whoami: vi.fn(),
   openGates: vi.fn(),
+  reviewWps: vi.fn(),
   readyWps: vi.fn(),
   myWps: vi.fn(),
   myRecent: vi.fn(),
@@ -12,6 +13,11 @@ const api = vi.hoisted(() => ({
   putDashboardPrefs: vi.fn(),
 }));
 vi.mock("../public/js/api.js", () => ({ api }));
+vi.mock("../public/js/access.js", () => ({ can: () => true }));
+const forms = vi.hoisted(() => ({ changed: vi.fn(), markCompleteDialog: vi.fn() }));
+vi.mock("../public/js/forms.js", () => forms);
+const reschedule = vi.hoisted(() => ({ rescheduleDialog: vi.fn() }));
+vi.mock("../public/js/reschedule-dialog.js", () => reschedule);
 // @ts-expect-error plain browser module without types
 import { renderMyWork, legacyWorkHash, viewIdFromHash } from "../public/js/my-work-page.js";
 
@@ -36,6 +42,7 @@ beforeEach(() => {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: mem() });
   api.whoami.mockReset().mockResolvedValue({ person: { id: "p1" } });
   api.openGates.mockReset().mockResolvedValue([]);
+  api.reviewWps.mockReset().mockResolvedValue([]);
   api.readyWps.mockReset().mockResolvedValue([]);
   api.myWps.mockReset().mockResolvedValue([]);
   api.myRecent.mockReset().mockResolvedValue([]);
@@ -47,29 +54,46 @@ beforeEach(() => {
 const scopeSelect = () => main.querySelectorAll("select")[0];
 
 describe("renderMyWork", () => {
-  it("loads assigned work by default and renders five sections", async () => {
+  it("loads mine and inherited work by default and renders every section", async () => {
     await renderMyWork(main, { projects: [] });
-    expect(main.querySelectorAll("section.mw-section")).toHaveLength(6);
-    expect(api.myWps).toHaveBeenCalledWith({ assigned_only: 1 });
-    expect(api.myRecent).toHaveBeenCalledWith({ assigned_only: 1, days: 7, limit: 20 });
+    expect(main.querySelectorAll("section.mw-section")).toHaveLength(7);
+    expect(api.myWps).toHaveBeenCalledWith({ assigned_only: "" });
+    expect(api.reviewWps).toHaveBeenCalledWith({});
+    expect(api.myRecent).toHaveBeenCalledWith({ assigned_only: "", days: 7, limit: 20 });
     expect(api.openGates).toHaveBeenCalledWith({ scope: "me" });
   });
 
   it("stores the scope per person and restores it", async () => {
     await renderMyWork(main, { projects: [] });
     const select = scopeSelect();
-    select.value = "all";
+    select.value = "assigned";
     dispatch(doc, select, "change");
     await tick();
-    expect(g.localStorage.m.get("tracker.myWork.p1")).toBe("all");
-    expect(api.myWps).toHaveBeenLastCalledWith({ assigned_only: "" });
+    expect(g.localStorage.m.get("tracker.myWork2.p1")).toBe("assigned");
+    expect(api.myWps).toHaveBeenLastCalledWith({ assigned_only: 1 });
 
     await renderMyWork(main, { projects: [] });
-    expect(scopeSelect().value).toBe("all");
+    expect(scopeSelect().value).toBe("assigned");
 
     api.whoami.mockResolvedValue({ person: { id: "p2" } });
     await renderMyWork(main, { projects: [] });
-    expect(scopeSelect().value).toBe("assigned");
+    expect(scopeSelect().value).toBe("all");
+  });
+
+  it("ignores a choice stored under the old key", async () => {
+    g.localStorage.setItem("tracker.myWork.p1", "assigned");
+    await renderMyWork(main, { projects: [] });
+    expect(scopeSelect().value).toBe("all");
+  });
+
+  it("keeps the other sections when only the reviews fail", async () => {
+    api.reviewWps.mockRejectedValue(new Error("reviews down"));
+    api.myWps.mockResolvedValue([{ id: "w", project_id: "x", project_title: "X", code: "A", title: "T", status: "doing", end_date: null }]);
+    await renderMyWork(main, { projects: [] });
+    expect(main.querySelectorAll("section.mw-section")).toHaveLength(7);
+    expect(main.querySelectorAll("p.mydash-error")).toHaveLength(1);
+    expect(main.querySelector("p.mydash-error")?.textContent).toContain("reviews down");
+    expect(main.querySelectorAll("li.mw-row")).toHaveLength(1);
   });
 
   it("still renders when storage throws", async () => {
@@ -80,12 +104,12 @@ describe("renderMyWork", () => {
       },
     });
     await renderMyWork(main, { projects: [] });
-    expect(main.querySelectorAll("section.mw-section")).toHaveLength(6);
+    expect(main.querySelectorAll("section.mw-section")).toHaveLength(7);
     const select = scopeSelect();
-    select.value = "all";
+    select.value = "assigned";
     dispatch(doc, select, "change");
     await tick();
-    expect(api.myWps).toHaveBeenLastCalledWith({ assigned_only: "" });
+    expect(api.myWps).toHaveBeenLastCalledWith({ assigned_only: 1 });
   });
 
   it("drops an answer that arrives after the route changed", async () => {
@@ -113,13 +137,13 @@ describe("renderMyWork", () => {
 
   it("asks for ready work with the same scope", async () => {
     await renderMyWork(main, { projects: [] });
-    expect(api.readyWps).toHaveBeenCalledWith({ assigned_only: 1 });
+    expect(api.readyWps).toHaveBeenCalledWith({ assigned_only: "" });
   });
 
   it("keeps the other sections when only the recent feed fails", async () => {
     api.myRecent.mockRejectedValue(new Error("recent down"));
     await renderMyWork(main, { projects: [] });
-    expect(main.querySelectorAll("section.mw-section")).toHaveLength(6);
+    expect(main.querySelectorAll("section.mw-section")).toHaveLength(7);
     expect(main.querySelectorAll("p.mydash-error")).toHaveLength(1);
     expect(main.querySelector("p.mydash-error")?.textContent).toContain("recent down");
   });
@@ -170,7 +194,7 @@ describe("saved views on My work", () => {
     await renderMyWork(main, { projects: [] });
     expect(stripButtons().map((b) => b.textContent)).toEqual(["Overview", "Alpha", "Beta"]);
     expect(stripButtons().map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
-    expect(main.querySelectorAll("section.mw-section")).toHaveLength(6);
+    expect(main.querySelectorAll("section.mw-section")).toHaveLength(7);
   });
 
   it("opens the view named in the URL and shows its list", async () => {
@@ -195,13 +219,13 @@ describe("saved views on My work", () => {
     dispatch(doc, stripButtons()[0], "click");
     await tick();
     expect(g.history.replaceState).toHaveBeenLastCalledWith(null, "", "#/work");
-    expect(main.querySelectorAll("section.mw-section")).toHaveLength(6);
+    expect(main.querySelectorAll("section.mw-section")).toHaveLength(7);
   });
 
   it("falls back to the sections for an unknown view id", async () => {
     g.location.hash = "#/work?view=nope";
     await renderMyWork(main, { projects: [] });
-    expect(main.querySelectorAll("section.mw-section")).toHaveLength(6);
+    expect(main.querySelectorAll("section.mw-section")).toHaveLength(7);
     expect(stripButtons().map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
   });
 
@@ -236,7 +260,32 @@ describe("saved views on My work", () => {
   it("still shows the sections when the prefs cannot be loaded", async () => {
     api.getDashboardPrefs.mockRejectedValue(new Error("nope"));
     await renderMyWork(main, { projects: [] });
-    expect(main.querySelectorAll("section.mw-section")).toHaveLength(6);
+    expect(main.querySelectorAll("section.mw-section")).toHaveLength(7);
     expect(stripButtons().map((b) => b.textContent)).toEqual(["Overview"]);
+  });
+});
+
+describe("redraw after a new date", () => {
+  it("loads again, keeps the project filter and puts the focus on the next row", async () => {
+    const row = (id: string, end: string) => ({ id, project_id: "x", project_title: "X", code: id, title: id, status: "doing", end_date: end, version: 1 });
+    api.myWps.mockResolvedValue([row("one", "2000-01-01"), row("two", "2000-01-02")]);
+    reschedule.rescheduleDialog.mockResolvedValue({ saved: true });
+    const state = { projects: [{ id: "x", title: "X" }] };
+    await renderMyWork(main, state);
+    const project = main.querySelectorAll("select")[1];
+    project.value = "x";
+    dispatch(doc, project, "change");
+    await tick();
+    dispatch(doc, main.querySelector("button.row-new-date")!, "click");
+    await tick();
+    expect(forms.changed).toHaveBeenCalledWith("x");
+
+    api.myWps.mockResolvedValue([row("two", "2000-01-02")]);
+    await renderMyWork(main, state); // what the app does on tracker:changed
+    expect(api.myWps).toHaveBeenLastCalledWith({ assigned_only: "", project_id: "x" });
+    expect(doc.activeElement.getAttribute("href")).toBe("#/p/x?wp=two");
+
+    await renderMyWork(main, state); // a later visit starts without the filter
+    expect(api.myWps).toHaveBeenLastCalledWith({ assigned_only: "" });
   });
 });

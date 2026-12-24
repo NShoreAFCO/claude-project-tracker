@@ -60,7 +60,7 @@ export function summaryBar(summary, activeKpi, onPick) {
 
 /**
  * Splits date-ordered rows for the deadlines view: "overdue" (late today, UTC), "week" (today to today + 6 days),
- * "later" (day 7 on, or no date). Order inside a group is kept.
+ * "later" (day 7 on, no date, or past but not late: paused until a check-back date). Order inside a group is kept.
  */
 export function groupDeadlines(rows, now = new Date()) {
   const today = utcDateString(now);
@@ -70,9 +70,9 @@ export function groupDeadlines(rows, now = new Date()) {
   for (const row of rows) {
     const day = typeof row.end_date === "string" ? row.end_date.slice(0, 10) : "";
 
-    if (lateness(row.end_date, row.status, now).late) {
+    if (lateness(row.end_date, row.status, now, { until: row.waiting_until }).late) {
       groups.overdue.push(row);
-    } else if (day && day <= weekEnd) {
+    } else if (day >= today && day <= weekEnd) {
       groups.week.push(row);
     } else {
       groups.later.push(row);
@@ -142,7 +142,7 @@ function wpTable(rows, showStart, grouped = null) {
       cells.push(h("td", {}, fmtDate(row.start_date)));
     }
 
-    const late = lateness(row.end_date, row.status, now);
+    const late = lateness(row.end_date, row.status, now, { until: row.waiting_until });
 
     cells.push(h("td", { class: "end-date" }, fmtDate(row.end_date), lateChip(late)));
 

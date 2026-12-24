@@ -12,7 +12,7 @@ export const changed = (project_id) => window.dispatchEvent(new CustomEvent("tra
 const opts = (prefix, values) => values.map((v) => [v, t(`${prefix}.${v}`)]);
 const PROJECT_STATUS = ["idea", "active", "on_hold", "done", "abandoned"];
 const ORIGINS = ["manual", "claude-web", "claude-code", "mixed"];
-const WP_STATUS = ["todo", "doing", "blocked", "waiting", "done", "dropped"];
+const WP_STATUS = ["todo", "doing", "review", "blocked", "waiting", "done", "dropped"];
 const BRANCH_STATUS = ["open", "merged", "closed", "abandoned", "stale"];
 const BRANCH_KINDS = ["branch", "fork", "worktree"];
 const CRITERIA = ["value", "quality", "risk", "effort", "token_efficiency"];
@@ -36,7 +36,7 @@ export function wpOptions(tree, excludeId, depth = 0, out = []) {
 const conflictSummary = (cur) => h("p", `${cur.title ?? ""} · v${cur.version}`);
 
 const CLOSED = ["done", "abandoned"];
-const OPEN_WP_STATUS = ["todo", "doing", "blocked", "waiting"];
+const OPEN_WP_STATUS = ["todo", "doing", "review", "blocked", "waiting"];
 /** Flat list of all WPs in a tree. */
 export function flatWps(tree, out = []) {
   for (const w of tree || []) {
@@ -45,7 +45,7 @@ export function flatWps(tree, out = []) {
   }
   return out;
 }
-/** WPs that keep a project from being closed as done (todo, doing, blocked, waiting). */
+/** WPs that keep a project from being closed as done (todo, doing, review, blocked, waiting). */
 export const openWps = (tree) => flatWps(tree).filter((w) => OPEN_WP_STATUS.includes(w.status));
 
 /** Returns project status select options with applicable access and completion restrictions. */
@@ -86,10 +86,23 @@ export function projectStatusOptions(existing, doneBlocked, doneTip) {
     });
 }
 
-/** Work package status options; Done needs the decider role while the SELECTED verification is sign_off. */
+/**
+ * Work package status options; Done needs the decider role while the SELECTED verification is sign_off.
+ * Needs review is off for an item with open sub-work packages and for a done or dropped one.
+ */
 export function wpStatusOptions(existing, statuses, verification = existing?.verification ?? "none") {
   const doneBlocked = !can("verify_sign_off") && verification === "sign_off" && existing?.status !== "done";
+  const openSubs = openWps(existing?.children);
+  const reviewBlocked =
+    existing?.status === "review"
+      ? null
+      : existing?.status === "done" || existing?.status === "dropped"
+        ? t("errCode.REVIEW_NEEDS_OPEN")
+        : openSubs.length
+          ? t("errCode.OPEN_SUBWPS", { list: openSubs.map((w) => w.title).join(", ") })
+          : null;
   return statuses.map((status) => {
+    if (status === "review" && reviewBlocked) return [status, t("status." + status), { disabled: true, title: reviewBlocked }];
     if (status === "done" && doneBlocked) {
       return [status, t("status." + status), { disabled: true, title: roleTip("verify_sign_off") }];
     }
@@ -136,7 +149,19 @@ export async function personOptions(projectId) {
 
 // ---- person pickers of an existing project: "In this project", then "Everyone else"
 
-const PERSON_PICKERS = ["owner", "sponsor", "decision_maker", "priority_stakeholders", "verified_by"];
+const PERSON_PICKERS = ["owner", "sponsor", "decision_maker", "priority_stakeholders", "verified_by", "reviewer"];
+
+/** Write warnings the forms put into words; every other code stays quiet here. */
+const SHOWN_WARNINGS = ["REVIEWER_MISSING", "OWNER_NOT_FOUND", "OWNER_AMBIGUOUS"];
+
+/** The toast after a save; with warnings it stays longer, so they can be read. */
+function savedToast(res) {
+  const texts = (res?.warnings || [])
+    .filter((w) => SHOWN_WARNINGS.includes(w.code))
+    .map((w) => t("warnCode." + w.code, { value: w.value ?? "", field: t(w.fields?.[0] === "sponsor" ? "fSponsor" : "fOwner") }));
+  if (!texts.length) return toast(t("saved"));
+  toast([t("saved"), ...texts].join(" "), false, { label: t("close"), onClick: () => {} });
+}
 
 /** Put the person entries of one picker under the two group headings; "none", "other" and the legend stay in place. */
 function groupPicker(box, persons, isChecklist) {
@@ -291,7 +316,7 @@ export async function projectForm(existing, { workpackages = [] } = {}) {
         // an omitted owner defaults to the calling person on the server; null would clear it
         for (const k of ["owner", "sponsor", "decision_maker"]) if (body[k] === null) delete body[k];
         const created = await api.createProject(body);
-        toast(t("saved"));
+        savedToast(created);
         changed(created.id);
         return created;
       }
@@ -303,7 +328,7 @@ export async function projectForm(existing, { workpackages = [] } = {}) {
       }
       const res = await saveWithConflict((ver) => api.updateProject(existing.id, body, ver), existing.version, conflictSummary);
       if (res?.cancelled) return undefined;
-      if (!res?.reload) toast(t("saved"));
+      if (!res?.reload) savedToast(res);
       changed(existing.id);
       return res;
     },
@@ -322,6 +347,13 @@ export async function wpForm(projectId, existing, tree, parentId = null, milesto
   }
   const parents = [["", t("fNoParent")], ...wpOptions(tree, existing?.id)];
   const deps = (w.depends_on && (Array.isArray(w.depends_on) ? w.depends_on : safeJson(w.depends_on))) || [];
+  // a note and a command belong to one review: a new one starts empty, the server wants a new note
+  const inReview = w.status === "review";
+  const onReview = { field: "status", values: ["review"] };
+  const reviewerId = w.reviewer?.person_id;
+  const reviewers = [["", t("reviewerOwner")], ...persons];
+  // keeps the stored reviewer selectable when the person list could not be read
+  if (reviewerId && !persons.some(([v]) => v === reviewerId)) reviewers.push([reviewerId, w.reviewer.name]);
   const spec = {
     title: existing ? t("formWpEdit") : t("formWpNew"),
     narrow: false,
@@ -398,6 +430,32 @@ export async function wpForm(projectId, existing, tree, parentId = null, milesto
         showWhen: { field: "status", values: ["waiting"] },
       },
       {
+        name: "waiting_until",
+        label: t("fWaitingUntil"),
+        type: "date",
+        hint: dateFieldHint(),
+        value: w.waiting_until,
+        showWhen: { field: "status", values: ["waiting"] },
+      },
+      {
+        name: "review_check_md",
+        label: t("fReviewCheck"),
+        type: "textarea",
+        rows: 5,
+        required: true,
+        value: inReview ? w.review_check_md : "",
+        showWhen: onReview,
+      },
+      {
+        name: "review_command",
+        label: t("fReviewCommand"),
+        value: inReview ? w.review_command : "",
+        hint: t("reviewCommandHint"),
+        full: true,
+        showWhen: onReview,
+      },
+      { name: "reviewer", label: t("fReviewer"), type: "select", options: reviewers, value: reviewerId ?? "", showWhen: onReview },
+      {
         name: "drop_reason",
         label: t("fDropReason"),
         required: true,
@@ -441,9 +499,15 @@ export async function wpForm(projectId, existing, tree, parentId = null, milesto
         parent_id: v.parent_id || null,
         human: v.human === "1" ? true : v.human === "0" ? false : null,
       };
+      // the server names the owner as reviewer only on entering review; an item already there gets it from here
+      if (inReview && v.status === "review" && !v.reviewer) {
+        // the owner after this save: the one picked (free text is no person), else the inherited one
+        const owner = v.owner ? persons.find(([id]) => id === v.owner)?.[0] : !w.owner && w.effective_owner?.person_id;
+        if (owner) body.reviewer = owner;
+      }
       if (!existing) {
-        const created = await api.createWp(body);
-        toast(t("saved"));
+        const created = await api.createWp(body).catch(plainWords);
+        savedToast(created);
         changed(projectId);
         return created;
       }
@@ -451,9 +515,9 @@ export async function wpForm(projectId, existing, tree, parentId = null, milesto
         existing,
         () => saveWithConflict((ver) => api.updateWp(existing.id, body, ver), existing.version, conflictSummary),
         projectId,
-      );
+      ).catch(plainWords);
       if (res?.cancelled) return undefined;
-      if (!res?.reload) toast(t("saved"));
+      if (!res?.reload) savedToast(res);
       changed(projectId);
       return res;
     },
@@ -494,6 +558,12 @@ export function milestoneForm(projectId, existing, tree) {
       return res;
     },
   });
+}
+
+/** A refusal that only names its code in the message (a 400), shaped so that errorText finds the errCode.* text. */
+function plainWords(e) {
+  if (!e?.message?.includes("REVIEW_NOTE_MISSING")) throw e;
+  throw Object.assign(new Error(e.message), { isConflict: true, body: { current: { code: "REVIEW_NOTE_MISSING" } } });
 }
 
 function safeJson(s) {

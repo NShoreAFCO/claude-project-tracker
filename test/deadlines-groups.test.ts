@@ -46,6 +46,14 @@ describe("deadlines groups", () => {
     expect(groups.later.map((r: any) => r.code)).toEqual(["D7", "N"]);
   });
 
+  it("groupDeadlines: paused work past its end date is in Later, on its check-back day in Overdue", () => {
+    const until = (code: string, waiting_until: string) => ({ ...row(code, "2026-05-01", "waiting"), waiting_until });
+    const { groups } = groupDeadlines([until("P", "2026-05-09"), until("B", "2026-05-08")], new Date(NOW));
+    expect(groups.overdue.map((r: any) => r.code)).toEqual(["B"]);
+    expect(groups.week).toEqual([]);
+    expect(groups.later.map((r: any) => r.code)).toEqual(["P"]);
+  });
+
   it("renders headings with counts, the divider between Overdue and This week, rows in order", async () => {
     mocks.upcomingWps.mockResolvedValue([
       row("A1", "2026-05-01"),
