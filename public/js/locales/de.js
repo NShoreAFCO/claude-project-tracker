@@ -847,6 +847,10 @@ export default {
   twColDates: "Termine",
   twColOwner: "Verantwortlich",
   // /tier language
+  // work pip
+  pipOwn: "Ihre Arbeit",
+  pipBelow: "Ihre Arbeit darunter",
+  // /work pip
   // dialog layout
   doneCount: "{n} erledigt",
   doneShow: "Anzeigen",

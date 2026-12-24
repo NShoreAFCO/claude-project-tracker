@@ -29,9 +29,11 @@ export function treeHead() {
 /**
  * One tree row. parts: { code, title or name (prebuilt name nodes), badges, status, dates, owner, progress, below }
  * fold: { leaf, open, label, onToggle }. A top-level row carries the block border on its li, see `wpItem`.
+ * pip: "own", "below" or null (see `pipFor`); "below" shows only while the row is folded.
  */
-export function wpRow({ depth, fold, id = null, code, title, name = null, badges = [], status, dates, owner, progress, below = [] }) {
+export function wpRow({ depth, fold, id = null, code, title, name = null, badges = [], status, dates, owner, progress, below = [], pip = null }) {
   const tier = tierOf(depth);
+  const mark = pip === "below" && fold.open ? null : pip;
   return h(
     `div.wp.tw-row.tier-${tier}`,
     { id, dataset: { tier: String(tier) } },
@@ -47,7 +49,8 @@ export function wpRow({ depth, fold, id = null, code, title, name = null, badges
           h("span.fold-glyph", { "aria-hidden": "true" }, fold.open ? "▾" : "▸"),
         )
       : h("span.tw-nofold", { "aria-hidden": "true" }),
-    h("span.tw-code.wp-code", code || ""),
+    // the pip hangs in the gap left of the code, so codes stay aligned with and without one
+    h("span.tw-code.wp-code", mark ? pipMark(mark) : null, code || ""),
     // task panel: `name` replaces the plain title (the name button and its panel)
     h("div.tw-ttl", name ?? h("strong.tw-name", title), ...badges),
     h("span.tw-st", status),
@@ -56,6 +59,12 @@ export function wpRow({ depth, fold, id = null, code, title, name = null, badges
     h("div.tw-pct", progress),
     below.length ? h("div.tw-below", ...below.map(quietActions)) : null,
   );
+}
+
+/** Filled dot for own work, ring for work below; the text is for screen readers and the tooltip. */
+function pipMark(kind) {
+  const label = t(kind === "own" ? "pipOwn" : "pipBelow");
+  return h(`span.tw-pip.${kind}`, { title: label }, h("span.sr-only", label));
 }
 
 /** Marks row actions that sit in a tree row: the stylesheet shows Edit and the menu only with their row. */

@@ -834,6 +834,10 @@ export default {
   twColDates: "Dates",
   twColOwner: "Owner",
   // /tier language
+  // work pip
+  pipOwn: "Your work",
+  pipBelow: "Your work below",
+  // /work pip
   // dialog layout
   doneCount: "{n} done",
   doneShow: "Show",
