@@ -21,7 +21,7 @@ CI runs on Node 24 (local development verified on v24.19.0, 2026-10-25; dependen
 
 npm 11 blocks install scripts. `allowScripts` in `package.json` approves `esbuild` and `workerd` (update the `workerd` entry with every `wrangler` bump). `core-js-pure` (via `agents` → `mimetext`) stays unapproved: its postinstall only prints a banner.
 
-`overrides` in `package.json` set minimum versions for transitive packages with advisories: `hono` ^4.13.16, `@hono/node-server` ^2.1.6, `cross-spawn` ^7.1.1 (all via `agents` → `@modelcontextprotocol/sdk` / `client`), `ws` ^8.22.3 (via `miniflare`). Drop an entry once the direct dependency requires the fixed version itself.
+`overrides` in `package.json` set minimum versions for transitive packages with advisories: `hono` ^4.13.26, `@hono/node-server` ^2.1.6, `cross-spawn` ^7.1.1 (all via `agents` → `@modelcontextprotocol/sdk` / `client`), `ws` ^8.22.3 (via `miniflare`), `vite` ^8.3.7 (via `vitest` and `agents`). Drop an entry once the direct dependency requires the fixed version itself.
 
 ## MCP transport — `agents/mcp/server`
 Docs: <https://developers.cloudflare.com/agents/model-context-protocol/protocol/transport/>, <https://developers.cloudflare.com/agents/model-context-protocol/apis/handler-api/>

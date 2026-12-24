@@ -1,6 +1,6 @@
 {
   "name": "project-tracker",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -53,9 +53,10 @@
     "workerd@1.20261201.1": true
   },
   "overrides": {
-    "hono": "^4.13.16",
+    "hono": "^4.13.26",
     "@hono/node-server": "^2.1.6",
     "cross-spawn": "^7.1.1",
-    "ws": "^8.22.3"
+    "ws": "^8.22.3",
+    "vite": "^8.3.7"
   }
 }
