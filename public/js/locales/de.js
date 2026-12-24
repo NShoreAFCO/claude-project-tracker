@@ -294,6 +294,8 @@ export default {
   taskPanelToCheck: "Zu prüfen",
   taskPanelReviewer: "Prüfer/in: {name}",
   taskPanelNoReviewer: "Keine Prüfperson benannt.",
+  taskPanelSentBack: "Zurückgegeben",
+  taskPanelSentBackBy: "Von {name} am {date}",
   waitingOnUntil: "Wartet auf {reason} bis {date}",
   waitingUntil: "Wartet bis {date}",
   fDropReason: "Grund für das Verwerfen",

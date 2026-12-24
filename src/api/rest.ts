@@ -1,7 +1,7 @@
 import type { Caller, Env, Identity, OwnerKind } from "../types";
 import { createProject, getProjectDetail, listProjects, updateProject } from "../data/projects";
 import { healthByProject } from "../data/health";
-import { listWorkpackagesOut, sendBackWorkpackage, upsertWorkpackage } from "../data/workpackages";
+import { listWorkpackagesOut, sendBackWorkpackage, sentBackByWp, upsertWorkpackage } from "../data/workpackages";
 import { rescheduleWorkpackage } from "../data/reschedule";
 import { mineWorkpackages, openWorkpackages, summary, upcomingWorkpackages } from "../data/portfolio";
 import { listMilestones, upsertMilestone } from "../data/milestones";
@@ -110,7 +110,7 @@ route("GET", "/api/context/bundle", async ({ db, url }) => bundle(url, db));
 
 // ---- projects
 const todayUtc = (): string => new Date().toISOString().slice(0, 10);
-// Health is added here, not in listProjects / getProjectDetail: the MCP tools share those and must not change.
+// Health and the sent-back comments are added here, not in listProjects / getProjectDetail: the MCP tools share those and must not change.
 route("GET", "/api/projects", async ({ db, url, by }) => {
   const cards = await listProjects(
     db,
@@ -128,7 +128,7 @@ route("POST", "/api/projects", async ({ db, req, by }) => createProject(db, awai
 route("GET", "/api/projects/:id", async ({ db, params, by }) => {
   const project = await getProjectDetail(db, params[0], by);
   const health = await healthByProject(db, todayUtc(), [params[0]]);
-  return { ...project, health: health.get(params[0]) ?? null };
+  return { ...project, health: health.get(params[0]) ?? null, sent_back: await sentBackByWp(db, params[0]) };
 });
 /** F9: read-only project report; format=md|html|pdf. Returns a ready Response (not JSON). */
 route("GET", "/api/projects/:id/report", async ({ db, env, url, params }) =>

@@ -294,6 +294,8 @@ export default {
   taskPanelToCheck: "To check",
   taskPanelReviewer: "Reviewer: {name}",
   taskPanelNoReviewer: "No reviewer named.",
+  taskPanelSentBack: "Sent back",
+  taskPanelSentBackBy: "By {name} on {date}",
   waitingOnUntil: "Waiting on {reason} until {date}",
   waitingUntil: "Waiting until {date}",
   fDropReason: "Reason for dropping",

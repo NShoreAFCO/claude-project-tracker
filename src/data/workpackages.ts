@@ -112,6 +112,8 @@ const DELIVERABLE_MAX = 500;
 const REVIEW_CHECK_MAX = 4000;
 const REVIEW_COMMAND_MAX = 500;
 const SEND_BACK_COMMENT_MAX = 2000;
+/** Between the title and the comment in the summary of a `send_back` event. */
+const SENT_BACK = ": sent back: ";
 /**
  * Refused in review_command, so that what is shown is what is pasted: control characters (line breaks and tabs too),
  * line and paragraph separators, invisible characters (bidirectional controls, zero-width characters, fillers, variation
@@ -869,8 +871,36 @@ export async function sendBackWorkpackage(db: D1Database, id: string, comment: u
   // Written at the version read here, so a review that ended meanwhile is a version conflict.
   return upsertWorkpackage(db, wp.project_id, { id, status: "doing" }, by, expectedVersion ?? wp.version, {
     action: "send_back",
-    summary: `${wp.title}: sent back: ${text}`,
+    summary: `${wp.title}${SENT_BACK}${text}`,
   });
+}
+
+export type SentBack = { comment: string; by: string; at: string };
+
+/**
+ * The open "sent back" comment per work package id of a project: the last `send_back` event of a live, open work package,
+ * until it goes into review again or is done or dropped. Read from the event log, so nothing is stored twice.
+ */
+export async function sentBackByWp(db: D1Database, projectId: string): Promise<Record<string, SentBack>> {
+  const { results } = await db
+    .prepare(
+      `SELECT e.entity_id, e.summary, e.ts, COALESCE(p.name, e.actor) AS by
+       FROM event e
+       JOIN workpackage w ON w.id = e.entity_id AND w.project_id = e.project_id AND ${LIVE("w")}
+         AND w.status NOT IN ('review', 'done', 'dropped')
+       LEFT JOIN person p ON p.id = e.person_id
+       WHERE e.project_id = ? AND e.entity = 'workpackage' AND e.action = 'send_back'
+         AND NOT EXISTS (
+           SELECT 1 FROM event l
+           WHERE l.project_id = e.project_id AND l.entity = 'workpackage' AND l.entity_id = e.entity_id AND l.id > e.id
+             AND json_extract(l.diff_json, '$.status[1]') IN ('review', 'done', 'dropped'))
+       ORDER BY e.id`,
+    )
+    .bind(projectId)
+    .all<{ entity_id: string; summary: string; ts: string; by: string }>();
+  return Object.fromEntries(
+    results.map((r) => [r.entity_id, { comment: r.summary.slice(r.summary.indexOf(SENT_BACK) + SENT_BACK.length), by: r.by, at: r.ts }]),
+  );
 }
 
 /** `rows`: the dropped sub-work packages as read (version guards); `after`: as written. */
