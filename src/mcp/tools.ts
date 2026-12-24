@@ -22,7 +22,7 @@ import { ConflictError, NotFoundError, ValidationError, utf8Bytes } from "../dat
 import { listPersons, upsertPerson } from "../data/persons";
 import { myOpenLeaves, summary as portfolioSummary } from "../data/portfolio";
 import { compactResult } from "./compact";
-import type { PersonRow } from "../types";
+import { WP_STATUSES, type PersonRow } from "../types";
 import { POLICY } from "../policy";
 import { VERIFICATIONS } from "../data/rules";
 import { GUIDE_TOPICS, guideText } from "./guide";
@@ -33,7 +33,7 @@ const projectOriginSchema = z.enum(["claude-web", "claude-code", "manual", "mixe
 
 const progressModeSchema = z.enum(["derived", "manual"]);
 
-const workpackageStatusSchema = z.enum(["todo", "doing", "blocked", "waiting", "done", "dropped"]);
+const workpackageStatusSchema = z.enum(WP_STATUSES);
 
 const branchKindSchema = z.enum(["branch", "fork", "worktree"]);
 
@@ -137,6 +137,10 @@ const wpFields = {
   blocked_by: optionalText("wp:<id>, ms:<id>, ext:<reason> or free text."),
   blocked_since: optionalDate("Default today on status blocked."),
   waiting_reason: optionalText(),
+  waiting_until: optionalDate("Check-back date."),
+  reviewer: optionalText("Id, email or exact name."),
+  review_check_md: optionalText("What the reviewer checks."),
+  review_command: optionalText("One line to copy."),
   drop_reason: optionalText("Required for status dropped."),
   progress: z.number().min(0).max(100).optional(),
   weight: z.number().positive().optional().describe("Person-days (PD); also weights progress."),

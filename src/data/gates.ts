@@ -6,7 +6,7 @@
  * decision maker) is evaluated inside the write's own batch, not only read before it: a failing guard
  * aborts the whole batch (a NOT NULL violation, as with schedule_rev), so nothing is half-written.
  */
-import type { Caller, ProjectRow, WorkpackageRow } from "../types";
+import { SET_STARTED_WP_STATUSES, STARTED_WP_STATUSES, isSetStartedStatus, isStartedStatus, type Caller, type ProjectRow, type WorkpackageRow } from "../types";
 import { hasRole, requireAction } from "../auth/permissions";
 import { POLICY } from "../policy";
 import { activitySet, isSystem, touchProject } from "./activity";
@@ -50,6 +50,8 @@ const CONDITION_TITLE_MAX = 200;
 export const gatesEnforced = (): boolean => POLICY.gates?.require_decision !== false;
 
 const OPENING_SQL = `(${OPENING_DECISIONS.map((d) => `'${d}'`).join(", ")})`;
+const STARTED_SQL = `(${STARTED_WP_STATUSES.map((s) => `'${s}'`).join(", ")})`;
+const SET_STARTED_SQL = `(${SET_STARTED_WP_STATUSES.map((s) => `'${s}'`).join(", ")})`;
 /** SQL: the latest decision of milestone alias `m` (NULL without one). */
 export const latestDecisionSql = (m: string): string =>
   `(SELECT d.decision FROM decision d WHERE d.milestone_id = ${m}.id ORDER BY d.decided_at DESC, d.rowid DESC LIMIT 1)`;
@@ -65,8 +67,8 @@ const noLiveChildSql = (w: string): string =>
 
 /**
  * SQL: the CTE `gst(id)` (not correlated): live WPs with started work at or below them. Anchor: live, not dropped WPs
- * that are done, have progress, or are doing without sub-WPs. Step: the live parent of a member that is itself not
- * dropped, not overridden and started (doing, done or progress). An overridden sub-WP's work does not count for the
+ * that are done or in review, have progress, or are doing without sub-WPs. Step: the live parent of a member that is
+ * itself not dropped, not overridden and started (doing, review, done or progress). An overridden sub-WP's work does not count for the
  * WPs above it, so the parent rule (a parent is doing while a sub-WP is) never lifts a lock that an override let through.
  * `scope`: the SQL condition on the anchor's project. In the lock (`startedCte`) only the projects that hold a WP in the
  * unlocks of a closed gate are scanned: a lock never reaches another project. That scope can only add locks, so it is
@@ -74,24 +76,24 @@ const noLiveChildSql = (w: string): string =>
  */
 const startedCteIn = (scope: string): string => `gst(id) AS (
     SELECT s.id FROM workpackage s WHERE s.deleted_at IS NULL AND s.status != 'dropped'
-      AND (s.status = 'done' OR s.progress > 0 OR (s.status = 'doing' AND ${noLiveChildSql("s")}))
+      AND (s.status IN ${SET_STARTED_SQL} OR s.progress > 0 OR (s.status = 'doing' AND ${noLiveChildSql("s")}))
       AND ${scope}
     UNION
     SELECT sp.id FROM gst JOIN workpackage sm ON sm.id = gst.id JOIN workpackage sp ON sp.id = sm.parent_id
-      WHERE sm.gate_override_at IS NULL AND sm.status != 'dropped' AND (sm.status IN ('doing', 'done') OR sm.progress > 0)
+      WHERE sm.gate_override_at IS NULL AND sm.status != 'dropped' AND (sm.status IN ${STARTED_SQL} OR sm.progress > 0)
         AND sp.deleted_at IS NULL)`;
 const startedCte = startedCteIn(`s.project_id IN (SELECT gpw.project_id FROM milestone_link gpl JOIN milestone gpm ON gpm.id = gpl.milestone_id
         JOIN workpackage gpw ON gpw.id = gpl.workpackage_id WHERE gpl.role = 'unlocks' AND ${gateClosedSql("gpm")})`);
 
 /**
- * SQL: WP alias `w` has not been started. Started = done, any progress, or doing when it has no sub-WPs or has started,
+ * SQL: WP alias `w` has not been started. Started = done, review, any progress, or doing when it has no sub-WPs or has started,
  * not overridden work below it (`gst`). A WP that went todo → blocked/waiting/dropped without progress is still
  * unstarted, so such a detour does not unlock it; nor does a parent that is doing only for an overridden sub-WP.
  * `gst`: the SQL that lists the gst ids (inside lockedCte the CTE itself, elsewhere a subquery with its own WITH).
  */
 const gstSql = `WITH RECURSIVE ${startedCte} SELECT id FROM gst`;
 const unstartedSql = (w: string, gst = gstSql): string =>
-  `(NOT (${w}.status = 'done' OR ${w}.progress > 0 OR (${w}.status = 'doing' AND (${noLiveChildSql(w)} OR ${w}.id IN (${gst})))))`;
+  `(NOT (${w}.status IN ${SET_STARTED_SQL} OR ${w}.progress > 0 OR (${w}.status = 'doing' AND (${noLiveChildSql(w)} OR ${w}.id IN (${gst})))))`;
 
 type LockRow = Pick<WorkpackageRow, "id" | "parent_id" | "status" | "progress" | "gate_override_at"> & { deleted_at?: string | null };
 
@@ -100,10 +102,10 @@ export function lockStartedIds(rows: Iterable<LockRow>): Set<string> {
   const live = [...rows].filter((w) => !w.deleted_at);
   const byId = new Map(live.map((w) => [w.id, w]));
   const parents = new Set(live.filter((w) => w.status !== "dropped" && w.parent_id && w.parent_id !== w.id).map((w) => w.parent_id!));
-  const ran = (w: { status: string; progress: number }) => w.status === "doing" || w.status === "done" || w.progress > 0;
+  const ran = (w: { status: string; progress: number }) => isStartedStatus(w.status) || w.progress > 0;
   const gst = new Set<string>();
   const stack = live
-    .filter((w) => w.status !== "dropped" && (w.status === "done" || w.progress > 0 || (w.status === "doing" && !parents.has(w.id))))
+    .filter((w) => w.status !== "dropped" && (isSetStartedStatus(w.status) || w.progress > 0 || (w.status === "doing" && !parents.has(w.id))))
     .map((w) => w.id);
   while (stack.length) {
     const id = stack.pop()!;
@@ -115,7 +117,7 @@ export function lockStartedIds(rows: Iterable<LockRow>): Set<string> {
   }
   return new Set(
     live
-      .filter((w) => w.status === "done" || w.progress > 0 || (w.status === "doing" && (!parents.has(w.id) || gst.has(w.id))))
+      .filter((w) => isSetStartedStatus(w.status) || w.progress > 0 || (w.status === "doing" && (!parents.has(w.id) || gst.has(w.id))))
       .map((w) => w.id),
   );
 }
@@ -257,8 +259,6 @@ export const gateGuardStmt = (db: D1Database, wpId: string, onlyViaAncestor = fa
     )
     .bind(wpId);
 
-const isStartedStatus = (s: unknown): boolean => s === "doing" || s === "done";
-
 /**
  * WP `wpId` has started, not overridden work at or below it (`gst`): a doing parent status would count as started.
  * Scans the WP's own project whether or not it has a closed gate now: a lock recorded before the write still needs the
@@ -273,7 +273,7 @@ const hasStartedBelow = async (db: D1Database, wpId: string): Promise<boolean> =
 /**
  * Writes that would start a gate-locked WP are refused for every caller but the system: agents always,
  * dashboard persons until the WP has an override (spec F5, §3: humans override with a reason). Refused:
- * - setting a locked WP to doing/done or changing its progress (`always`: any progress write);
+ * - setting a locked WP to doing/review/done or changing its progress (`always`: any progress write);
  * - moving a WP that is locked only through its ancestors to another parent (that would lift the lock);
  * - creating a started WP under a locked WP, moving a started WP under one, or un-dropping a started WP below
  *   one (not when the WP has an override of its own: its work does not count for the WPs above it).
@@ -295,7 +295,7 @@ export async function startGuard(
   const progress = typeof next.progress === "number" ? next.progress : (wp?.progress ?? 0);
   const ruleDoing = !!wp && !!opts.derived && status === "doing";
   const below = wp && ruleDoing && progress <= 0 && status !== wp.status ? await hasStartedBelow(db, wp.id) : false;
-  const startedAfter = progress > 0 || status === "done" || (status === "doing" && (!ruleDoing || below || status === wp?.status));
+  const startedAfter = progress > 0 || isSetStartedStatus(status) || (status === "doing" && (!ruleDoing || below || status === wp?.status));
   const oldParent = wp?.parent_id ?? null;
   const parent = next.parent_id !== undefined ? ((next.parent_id as string | null) ?? null) : oldParent;
   const parentChanged = !!wp && next.parent_id !== undefined && parent !== oldParent;

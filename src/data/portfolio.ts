@@ -9,6 +9,7 @@ import { isStale, staleDaysFor } from "./activity";
 import { INSTANCE } from "../generated/instance";
 import { POLICY } from "../policy";
 import { gateLockedSql, latestDecisionSql } from "./gates";
+import { OPEN_WP_STATUSES } from "./rules";
 import { riskSummaries } from "./risks";
 import { personOuts, personRefOut } from "./persons";
 import { healthByProject, healthReasonTexts } from "./health";
@@ -485,7 +486,7 @@ export async function myOpenLeaves(
   }));
 }
 
-/** Open (todo|doing|blocked|waiting) live leaf WPs of open projects, any owner, nearest end date first. */
+/** Open (OPEN_WP_STATUSES) live leaf WPs of open projects, any owner, nearest end date first. */
 export async function openWorkpackages(
   db: D1Database,
   opts: { human_only?: boolean; project_id?: string; limit?: number },
@@ -512,7 +513,7 @@ export async function openWorkpackages(
       WHERE ${LIVE("w")}
         AND ${LIVE("p")}
         AND p.status NOT IN ('done', 'abandoned')
-        AND w.status IN ('todo', 'doing', 'blocked', 'waiting')
+        AND w.status IN (${OPEN_WP_STATUSES.map((s) => `'${s}'`).join(", ")})
         AND NOT EXISTS (SELECT 1 FROM workpackage c WHERE c.parent_id = w.id AND c.deleted_at IS NULL)
         ${projectFilter}
       ORDER BY w.end_date IS NULL, w.end_date, p.title, w.sort, w.id${sqlLimit}

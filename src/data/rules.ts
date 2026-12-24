@@ -2,7 +2,7 @@
  * Status rules and closure (spec F3): which transitions need what, how blockers are referenced,
  * and moving open work packages to a follow-up project.
  */
-import type { Caller, ProjectRow, WorkpackageRow } from "../types";
+import { isStartedStatus, type Caller, type ProjectRow, type WorkpackageRow } from "../types";
 import { activitySet } from "./activity";
 import { reachStmts } from "./milestones";
 import { recomputeScheduleStmts, scheduleBatch, storeSchedule, storedDependsOn, type ScheduleIssue } from "./schedule";
@@ -13,7 +13,7 @@ import {
   NotFoundError,
   ValidationError,
   diffFields,
-  eventStmtWhere,
+  eventStmt,
   now,
   parseJsonArray,
   type Diff,
@@ -47,7 +47,7 @@ export class TransitionError extends ConflictError {
 }
 
 /** WP statuses that keep a project from being closed (and that may be moved to a follow-up project). */
-export const OPEN_WP_STATUSES = ["todo", "doing", "blocked", "waiting"] as const;
+export const OPEN_WP_STATUSES = ["todo", "doing", "review", "blocked", "waiting"] as const;
 /** Closed project statuses. */
 export const CLOSED_PROJECT_STATUSES = ["done", "abandoned"] as const;
 
@@ -192,6 +192,52 @@ export function applyWpRules(before: WpRuleState | null, fields: Record<string, 
   }
 }
 
+// ---- status review
+
+const reviewNoteMissing = (): ValidationError =>
+  Object.assign(new ValidationError("REVIEW_NOTE_MISSING: status review needs review_check_md in the same write: what the reviewer has to check"), {
+    batchCode: "REVIEW_NOTE_MISSING",
+  });
+
+/**
+ * Checks a write that leaves the WP in `review` (run after applyWpRules); true when the write puts it there. Entering
+ * needs an open WP (or a new one) and the note in the same write: a stored note is from an earlier review. In review
+ * the note may change but not go.
+ */
+export function applyReviewRules(before: Pick<WorkpackageRow, "status" | "code" | "title"> | null, fields: Record<string, unknown>): boolean {
+  if (String(fields.status ?? before?.status ?? "todo") !== "review") return false;
+  const enters = before?.status !== "review";
+  if (before && enters && !isOpenWpStatus(before.status))
+    throw new TransitionError(`work package ${wpLabel(before)} is ${before.status}: reopen it before setting it to review`, { code: "REVIEW_NEEDS_OPEN" });
+  if ((enters || "review_check_md" in fields) && !filled(fields.review_check_md)) throw reviewNoteMissing();
+  return enters;
+}
+
+/**
+ * The reviewer stored when a WP enters review (`wp`: its state after the write): the one named, else the person who owns
+ * it (its own owner, else the project's; a free-text owner is no person). `live`: the person exists and is not in the trash.
+ */
+export function entryReviewer(
+  wp: { reviewer_person_id?: unknown; owner_person_id?: unknown; owner_text?: unknown },
+  projectOwnerId: string | null,
+  live: (id: string) => boolean,
+): string | null {
+  const person = (v: unknown): string | null => (typeof v === "string" && live(v) ? v : null);
+  return person(wp.reviewer_person_id) ?? person(wp.owner_person_id) ?? (wp.owner_text ? null : person(projectOwnerId));
+}
+
+/** A WP in review that nobody is named for. */
+export type ReviewerMissing = { code: "REVIEWER_MISSING"; entity: "workpackage"; entity_id: string; related_id: ""; message: string };
+
+/** REVIEWER_MISSING when a write puts `wp` (its state after it) into review, or takes its reviewer away there, without one. */
+export const reviewerWarnings = (
+  wp: Pick<WorkpackageRow, "id" | "code" | "title" | "status"> & { reviewer_person_id?: string | null },
+  touched: boolean,
+): ReviewerMissing[] =>
+  touched && wp.status === "review" && !wp.reviewer_person_id
+    ? [{ code: "REVIEWER_MISSING", entity: "workpackage", entity_id: wp.id, related_id: "", message: `${wpLabel(wp)} is in review without a reviewer: set reviewer.` }]
+    : [];
+
 // ---- parents: progress is calculated, never written
 
 /** A parent has a sub-work package that is neither dropped nor in the trash (the ones computeWpProgress averages). */
@@ -302,9 +348,9 @@ export const parentGateLocked = (
 /** The two statuses the parent rule chooses between. */
 export type ReopenStatus = "doing" | "todo";
 
-/** Started for the parent rule: doing or done, or any progress. */
+/** Started for the parent rule: doing, in review or done, or any progress. */
 export const isStartedWp = (w: Pick<WorkpackageRow, "status" | "progress">): boolean =>
-  w.status === "doing" || w.status === "done" || w.progress > 0;
+  isStartedStatus(w.status) || w.progress > 0;
 
 type RuleRow = TreeRow & Pick<WorkpackageRow, "progress">;
 
@@ -330,7 +376,8 @@ export function parentRuleStatus<T extends RuleRow>(rows: Iterable<T>, id: strin
  * The parent rule up the chains that start at the parent ids `from` (the state after a write in `byId`): a todo or doing
  * parent becomes doing when one of its live, not dropped sub-work packages is started, else todo; a parent that turns
  * doing counts as started for its own parent. `reopen`: done or dropped ancestors the write reopens (they take the rule's
- * status too). blocked, waiting, done and dropped parents stay. `emptied`: work packages the write took a live, not
+ * status too). A parent in review that has an open sub-work package becomes doing, whether or not that one is started.
+ * blocked, waiting, done and dropped parents stay. `emptied`: work packages the write took a live, not
  * dropped sub-work package from (lostParent); one left without any has no started sub-WP: a doing one with progress 0
  * becomes todo. Returns the new statuses, nearest first.
  */
@@ -347,6 +394,12 @@ export function parentRuleStatuses<T extends RuleRow>(
   for (const start of from) {
     for (const a of ancestors(byId, start)) {
       const s = cur(a.id).status;
+      if (s === "review") {
+        if (!(kids.get(a.id) ?? []).some((id) => isOpenWpStatus(cur(id).status))) continue;
+        state.set(a.id, { status: "doing", progress: a.progress });
+        if (!order.includes(a.id)) order.push(a.id);
+        continue;
+      }
       if (s !== "todo" && s !== "doing" && !reopen.has(a.id)) continue;
       const list = (kids.get(a.id) ?? []).map(cur).filter((c) => c.status !== "dropped");
       if (!list.length && !(emptied.has(a.id) && s === "doing" && cur(a.id).progress <= 0)) continue;
@@ -373,7 +426,10 @@ export function lostParent(
   return after.status === "dropped" || after.deleted_at || after.parent_id !== before.parent_id ? before.parent_id : null;
 }
 
-/** A write on a parent that set todo or doing against its sub-work packages: the rule's status was stored instead. */
+/**
+ * A write on a parent that set todo or doing against its sub-work packages: the rule's status was stored instead. Also a
+ * parent in review that went back to doing because it got an open sub-work package.
+ */
 export type ParentStatus = {
   code: "PARENT_STATUS";
   entity: "workpackage";
@@ -391,9 +447,9 @@ export const parentStatusWarning = (wp: Pick<WorkpackageRow, "id">, status: Reop
 });
 
 /** What a write reports about the status changes the server made on other work packages. */
-export type StatusWarning = ParentReopened | ChildrenDropped | ParentGateLocked | ParentStatus;
+export type StatusWarning = ParentReopened | ChildrenDropped | ParentGateLocked | ParentStatus | ReviewerMissing;
 
-/** 409 for marking `wp` done while work below it is open. */
+/** 409 for marking `wp` done or in review while work below it is open. */
 export function openSubWpsError(wp: Pick<WorkpackageRow, "code" | "title">, open: TreeRow[]): TransitionError {
   return new TransitionError(
     `work package ${wpLabel(wp)} has ${open.length} open sub-work package${open.length === 1 ? "" : "s"}: ${wpNames(open)}; mark them done or dropped first`,
@@ -608,12 +664,15 @@ export function setBeforeMoveWriteForTesting(f: (() => Promise<void>) | null): v
   beforeMoveWrite = f;
 }
 
+/** The guard statement of moveWorkpackages aborted the batch. */
+const MOVE_GUARD_FAILED = /NOT NULL constraint failed: project_link\.kind/i;
+
 /**
  * Move open work packages (with all their sub-WPs) from one project to a follow-up project, and link the
  * projects (`follows`). WP ids stay the same; context docs of moved WPs and branches linked to them (with
  * their docs) follow. Milestone links of the old project to moved WPs and dependencies that would cross
- * the two projects are removed. All writes happen in one batch, guarded so that a concurrent change to
- * any affected WP makes the whole move a no-op (409).
+ * the two projects are removed. All writes happen in one batch, applied in full or not at all: its first
+ * statement aborts it after a concurrent change to any affected WP (409).
  */
 export async function moveWorkpackages(
   db: D1Database,
@@ -698,31 +757,33 @@ export async function moveWorkpackages(
     if (locked.length) throw gateLockedError(locked[0].id, await lockingGates(db, locked[0].id));
   }
 
-  // Guard: every affected WP still has the version read above (rows this batch already wrote carry
-  // updated_at = ts and are skipped), the target is still open, and (agents) no moved WP is gate-locked.
-  // D1 runs a batch as one transaction, so the guard holds for all statements or for none.
+  // Guard, first in the batch: every affected WP still has the version read above, the target is still open, and
+  // (agents) no moved WP is gate-locked; else it aborts the batch. It judges the state before the move and only that:
+  // the parent rule below may lock a parent that stays, and with it a WP that has not left yet.
   if (beforeMoveWrite) await beforeMoveWrite();
   const ts = now();
   const versions = JSON.stringify(
     Object.fromEntries(all.filter((w) => moved.has(w.id) || newDeps.has(w.id) || parentStatuses.has(w.id)).map((w) => [w.id, w.version])),
   );
-  const guard = `NOT EXISTS (SELECT 1 FROM workpackage gw JOIN json_each(?) gj ON gw.id = gj.key
-      WHERE (gw.version != gj.value OR gw.project_id != ?) AND gw.updated_at != ?)
-    AND EXISTS (SELECT 1 FROM project gp WHERE gp.id = ? AND gp.deleted_at IS NULL AND gp.status NOT IN ('done', 'abandoned'))${
-      agentLock
-        ? ` AND NOT EXISTS (SELECT 1 FROM workpackage lw JOIN json_each(?) lj ON lw.id = lj.value WHERE ${gateLockedSql("lw")})`
-        : ""
+  const changedMeanwhile = `EXISTS (SELECT 1 FROM json_each(?) gj WHERE NOT EXISTS (
+      SELECT 1 FROM workpackage gw WHERE gw.id = gj.key AND gw.version = gj.value AND gw.project_id = ?))
+    OR NOT EXISTS (SELECT 1 FROM project gp WHERE gp.id = ? AND gp.deleted_at IS NULL AND gp.status NOT IN ('done', 'abandoned'))${
+      agentLock ? ` OR EXISTS (SELECT 1 FROM workpackage lw JOIN json_each(?) lj ON lw.id = lj.value WHERE ${gateLockedSql("lw")})` : ""
     }`;
-  const g = [versions, from.id, ts, to.id, ...(agentLock ? [movedJson] : [])];
 
   const act = activitySet(by, ts, false);
-  const stmts: D1PreparedStatement[] = [];
+  // An INSERT, so that the guard also fails when the rows themselves are gone.
+  const stmts: D1PreparedStatement[] = [
+    db
+      .prepare(`INSERT INTO project_link (from_project_id, to_project_id, kind, created_at) SELECT ?, ?, NULL, ? WHERE ${changedMeanwhile}`)
+      .bind(to.id, from.id, ts, versions, from.id, to.id, ...(agentLock ? [movedJson] : [])),
+  ];
   for (const [id, deps] of newDeps)
     if (!moved.has(id))
       stmts.push(
         db
-          .prepare(`UPDATE workpackage SET depends_on = ?, version = version + 1, updated_at = ?${act.sql} WHERE id = ? AND ${guard}`)
-          .bind(deps, ts, ...act.params, id, ...g),
+          .prepare(`UPDATE workpackage SET depends_on = ?, version = version + 1, updated_at = ?${act.sql} WHERE id = ?`)
+          .bind(deps, ts, ...act.params, id),
       );
   for (const [id, status] of parentStatuses) {
     const w = byId.get(id)!;
@@ -734,68 +795,52 @@ export async function moveWorkpackages(
     const pAct = activitySet(by, ts, true);
     stmts.push(
       db
-        .prepare(`UPDATE workpackage SET ${cols.map((f) => `${f} = ?, `).join("")}version = version + 1, updated_at = ?${pAct.sql} WHERE id = ? AND ${guard}`)
-        .bind(...cols.map((f) => (fields[f] ?? null) as string | null), ts, ...pAct.params, id, ...g),
-      eventStmtWhere(
-        db,
-        {
-          by,
-          project_id: from.id,
-          entity: "workpackage",
-          entity_id: id,
-          action: "update",
-          summary: `${w.title}: ${status} (follows its sub-work packages)`,
-          diff,
-        },
-        guard,
-        g,
-      ),
+        .prepare(`UPDATE workpackage SET ${cols.map((f) => `${f} = ?, `).join("")}version = version + 1, updated_at = ?${pAct.sql} WHERE id = ?`)
+        .bind(...cols.map((f) => (fields[f] ?? null) as string | null), ts, ...pAct.params, id),
+      eventStmt(db, {
+        by,
+        project_id: from.id,
+        entity: "workpackage",
+        entity_id: id,
+        action: "update",
+        summary: `${w.title}: ${status} (follows its sub-work packages)`,
+        diff,
+      }),
     );
   }
-  const firstMove = stmts.length;
   for (const id of movedList) {
     const w = byId.get(id)!;
     stmts.push(
       db
         .prepare(
-          `UPDATE workpackage SET project_id = ?, parent_id = ?, depends_on = ?, version = version + 1, updated_at = ?${act.sql} WHERE id = ? AND ${guard}`,
+          `UPDATE workpackage SET project_id = ?, parent_id = ?, depends_on = ?, version = version + 1, updated_at = ?${act.sql} WHERE id = ?`,
         )
-        .bind(
-          to.id,
-          w.parent_id && moved.has(w.parent_id) ? w.parent_id : null,
-          newDeps.get(id) ?? w.depends_on,
-          ts,
-          ...act.params,
-          id,
-          ...g,
-        ),
+        .bind(to.id, w.parent_id && moved.has(w.parent_id) ? w.parent_id : null, newDeps.get(id) ?? w.depends_on, ts, ...act.params, id),
     );
   }
   const inMoved = "(SELECT value FROM json_each(?))";
   stmts.push(
     db
       .prepare(
-        `DELETE FROM milestone_link WHERE workpackage_id IN ${inMoved} AND milestone_id IN (SELECT id FROM milestone WHERE project_id = ?) AND ${guard}`,
+        `DELETE FROM milestone_link WHERE workpackage_id IN ${inMoved} AND milestone_id IN (SELECT id FROM milestone WHERE project_id = ?)`,
       )
-      .bind(movedJson, from.id, ...g),
+      .bind(movedJson, from.id),
     db
       .prepare(
-        `UPDATE milestone SET workpackage_id = NULL, version = version + 1, updated_at = ? WHERE project_id = ? AND workpackage_id IN ${inMoved} AND ${guard}`,
+        `UPDATE milestone SET workpackage_id = NULL, version = version + 1, updated_at = ? WHERE project_id = ? AND workpackage_id IN ${inMoved}`,
       )
-      .bind(ts, from.id, movedJson, ...g),
+      .bind(ts, from.id, movedJson),
     db
       .prepare(
-        `UPDATE context_doc SET project_id = ? WHERE ((owner_kind = 'workpackage' AND owner_id IN ${inMoved})
-          OR (owner_kind = 'branch' AND owner_id IN (SELECT id FROM branch WHERE workpackage_id IN ${inMoved}))) AND ${guard}`,
+        `UPDATE context_doc SET project_id = ? WHERE (owner_kind = 'workpackage' AND owner_id IN ${inMoved})
+          OR (owner_kind = 'branch' AND owner_id IN (SELECT id FROM branch WHERE workpackage_id IN ${inMoved}))`,
       )
-      .bind(to.id, movedJson, movedJson, ...g),
-    db.prepare(`UPDATE branch SET project_id = ? WHERE workpackage_id IN ${inMoved} AND ${guard}`).bind(to.id, movedJson, ...g),
+      .bind(to.id, movedJson, movedJson),
+    db.prepare(`UPDATE branch SET project_id = ? WHERE workpackage_id IN ${inMoved}`).bind(to.id, movedJson),
     db
-      .prepare(
-        `INSERT OR IGNORE INTO project_link (from_project_id, to_project_id, kind, created_at) SELECT ?, ?, 'follows', ? WHERE ${guard}`,
-      )
-      .bind(to.id, from.id, ts, ...g),
-    db.prepare(`UPDATE project SET updated_at = ?${act.sql} WHERE id IN (?, ?) AND ${guard}`).bind(ts, ...act.params, from.id, to.id, ...g),
+      .prepare("INSERT OR IGNORE INTO project_link (from_project_id, to_project_id, kind, created_at) VALUES (?, ?, 'follows', ?)")
+      .bind(to.id, from.id, ts),
+    db.prepare(`UPDATE project SET updated_at = ?${act.sql} WHERE id IN (?, ?)`).bind(ts, ...act.params, from.id, to.id),
   );
   const removed: Diff = {};
   if (removedLinks.length) removed.removed_milestone_links = [removedLinks, null];
@@ -803,34 +848,24 @@ export async function moveWorkpackages(
   const n = movedList.length;
   const label = `${n} work package${n === 1 ? "" : "s"}`;
   stmts.push(
-    eventStmtWhere(
-      db,
-      {
-        by,
-        project_id: from.id,
-        entity: "project",
-        entity_id: from.id,
-        action: "move_workpackages",
-        summary: `moved ${label} to follow-up project ${to.id}`,
-        diff: { moved_workpackages: [null, movedList], to_project: [null, to.id], ...removed },
-      },
-      guard,
-      g,
-    ),
-    eventStmtWhere(
-      db,
-      {
-        by,
-        project_id: to.id,
-        entity: "project",
-        entity_id: to.id,
-        action: "move_workpackages",
-        summary: `received ${label} from ${from.id}`,
-        diff: { moved_workpackages: [null, movedList], from_project: [null, from.id], ...removed },
-      },
-      guard,
-      g,
-    ),
+    eventStmt(db, {
+      by,
+      project_id: from.id,
+      entity: "project",
+      entity_id: from.id,
+      action: "move_workpackages",
+      summary: `moved ${label} to follow-up project ${to.id}`,
+      diff: { moved_workpackages: [null, movedList], to_project: [null, to.id], ...removed },
+    }),
+    eventStmt(db, {
+      by,
+      project_id: to.id,
+      entity: "project",
+      entity_id: to.id,
+      action: "move_workpackages",
+      summary: `received ${label} from ${from.id}`,
+      diff: { moved_workpackages: [null, movedList], from_project: [null, from.id], ...removed },
+    }),
     ...reachStmts(db, from.id, by),
     ...reachStmts(db, to.id, by),
   );
@@ -860,10 +895,11 @@ export async function moveWorkpackages(
     strict: false,
   });
   stmts.push(...fromSchedule.stmts, ...toSchedule.stmts);
-  const res = await scheduleBatch(db, stmts);
-  const changed = res.slice(firstMove, firstMove + n).reduce((s, r) => s + (r.meta.changes ?? 0), 0);
-  if (changed !== n) {
-    // The guarded writes did nothing; put back the stored issues of both unchanged plans.
+  try {
+    await scheduleBatch(db, stmts);
+  } catch (e) {
+    if (!MOVE_GUARD_FAILED.test(String((e as Error)?.message ?? e))) throw e;
+    // Nothing was written; bring the stored issues of both plans up to date.
     await storeSchedule(db, from.id);
     await storeSchedule(db, to.id);
     throw new ConflictError("work packages or the target project changed meanwhile; nothing was moved", null);

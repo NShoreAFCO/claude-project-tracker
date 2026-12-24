@@ -101,7 +101,7 @@ describe("project closure", () => {
     expect(m.isError).toBe(true);
     expect(JSON.parse(m.content[0].text).current.code).toBe("OPEN_WORKPACKAGES");
     expect((await getProjectDetail(db, p.id)).project.status).toBe("active");
-    expect([...OPEN_WP_STATUSES]).toEqual(["todo", "doing", "blocked", "waiting"]);
+    expect([...OPEN_WP_STATUSES]).toEqual(["todo", "doing", "review", "blocked", "waiting"]);
   });
 
   it("close fails if an open WP appears between read and write", async () => {
@@ -484,6 +484,28 @@ describe("follow-up projects", () => {
     expect((await listEvents(db, { project_id: from.id })).some((e) => e.action === "move_workpackages")).toBe(false);
   });
 
+  it("a work package or the target removed for good meanwhile makes the move a no-op (409) as well", async () => {
+    for (const gone of ["workpackage", "project"]) {
+      const from = await owned("Old purge");
+      const to = await owned("New purge");
+      const top = await upsertWorkpackage(db, from.id, { title: "top" }, A);
+      const go = await upsertWorkpackage(db, from.id, { title: "go", parent_id: top.id, status: "doing" }, A);
+      const kid = await upsertWorkpackage(db, from.id, { title: "kid", parent_id: go.id, status: "doing" }, A);
+      setBeforeMoveWriteForTesting(async () => {
+        await db.prepare(`DELETE FROM ${gone} WHERE id = ?`).bind(gone === "project" ? to.id : kid.id).run();
+      });
+      try {
+        const err = await moveWorkpackages(db, from.id, to.id, [go.id], A).catch((e) => e);
+        expect(err, gone).toBeInstanceOf(ConflictError);
+      } finally {
+        setBeforeMoveWriteForTesting(null);
+      }
+      expect(await wpRow(go.id), gone).toMatchObject({ project_id: from.id, parent_id: top.id });
+      expect((await wpRow(top.id))!.status, gone).toBe("doing");
+      expect((await listEvents(db, { project_id: from.id })).some((e) => e.action === "move_workpackages"), gone).toBe(false);
+    }
+  });
+
   it("move_workpackages via MCP and REST", async () => {
     const from = await owned("Old api");
     const to = await owned("New api");
@@ -530,16 +552,17 @@ describe("derived flags and counts", () => {
     expect((await getProjectDetail(db, empty.id)).project.closure_due).toBe(false);
   });
 
-  it("card wp_counts split open, in progress, waiting+blocked, done", async () => {
+  it("card wp_counts split open, in progress, in review, waiting+blocked, done", async () => {
     const p = await owned("Counts F3");
     await upsertWorkpackage(db, p.id, { title: "t" }, A);
     await upsertWorkpackage(db, p.id, { title: "d", status: "doing" }, A);
+    await upsertWorkpackage(db, p.id, { title: "r", status: "review", review_check_md: "look" }, A);
     await upsertWorkpackage(db, p.id, { title: "w", status: "waiting" }, A);
     await upsertWorkpackage(db, p.id, { title: "b", status: "blocked", blocked_by: "ext:x" }, A);
     await upsertWorkpackage(db, p.id, { title: "x", status: "done" }, A);
     await upsertWorkpackage(db, p.id, { title: "y", status: "dropped", drop_reason: "no" }, A);
     const card = (await listProjects(db)).find((c) => c.id === p.id)!;
-    expect(card.wp_counts).toEqual({ open: 1, in_progress: 1, waiting_blocked: 2, done: 1 });
+    expect(card.wp_counts).toEqual({ open: 1, in_progress: 1, in_review: 1, waiting_blocked: 2, done: 1 });
     // card hints for the Blocked / Waiting chips
     expect(card.waiting_count).toBe(1);
     expect(card.blocked_since).toMatch(/^\d{4}-\d{2}-\d{2}$/);

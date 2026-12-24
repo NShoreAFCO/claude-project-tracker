@@ -10,7 +10,8 @@ import { buildBudgetProject } from "./fixtures/budget-project";
 export const BUDGETS: Record<string, number> = {
   server_instructions: 800,
   tools_list: 29800,
-  def_upsert_workpackage: 4000,
+  // Four fields more: reviewer, review_check_md, review_command, waiting_until.
+  def_upsert_workpackage: 4500,
   def_apply_changes: 700,
   res_upsert_wp_update: 200,
   res_log_progress_wp: 200,

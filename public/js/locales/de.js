@@ -91,6 +91,7 @@ export default {
     abandoned: "Aufgegeben",
     todo: "Offen",
     doing: "In Arbeit",
+    review: "Wartet auf Prüfung",
     blocked: "Blockiert",
     waiting: "Wartet",
     dropped: "Verworfen",
@@ -307,6 +308,7 @@ export default {
   followsProject: "Folgt auf",
   followedByProject: "Folgeprojekt",
   wpInProgress: "In Arbeit",
+  wpInReview: "In Prüfung",
   wpWaitingBlocked: "Wartet / blockiert",
 
   // closure dialog
@@ -371,6 +373,8 @@ export default {
     CLOSURE_FIELDS_MISSING: "Zum Abschließen fehlt: {fields}.",
     DROP_REASON_MISSING: "Ein verworfenes Arbeitspaket braucht einen Grund.",
     OPEN_SUBWPS: "Es gibt offene Unterpakete: {list}. Erledigen oder verwerfen Sie diese zuerst.",
+    REVIEW_NEEDS_OPEN: "Dieses Arbeitspaket ist erledigt oder verworfen. Öffnen Sie es erneut, bevor Sie um eine Prüfung bitten.",
+    NOT_IN_REVIEW: "Dieses Arbeitspaket ist nicht mehr in Prüfung.",
     PARENT_DROPPED:
       "Ein übergeordnetes Arbeitspaket ist verworfen: darunter kann keine offene Arbeit liegen. Öffnen Sie es zuerst erneut oder wählen Sie ein anderes übergeordnetes Arbeitspaket.",
     PARENT_PROGRESS:
@@ -867,7 +871,7 @@ export default {
       wps: "Arbeitspakete",
       activity: "Letzte Aktivität",
     },
-    wp: { open: "{n} offen", in_progress: "{n} in Arbeit", waiting_blocked: "{n} wartend oder blockiert", done: "{n} erledigt" },
+    wp: { open: "{n} offen", in_progress: "{n} in Arbeit", in_review: "{n} in Prüfung", waiting_blocked: "{n} wartend oder blockiert", done: "{n} erledigt" },
     empty: "Keine Projekte entsprechen den Filtern.",
     view: "Ansicht",
     cards: "Karten",

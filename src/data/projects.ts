@@ -124,7 +124,7 @@ export type ProjectCard = {
   owner_initials: string | null;
   /** Person id of the owner (for the Owner filter); null for a free-text or missing owner. */
   owner_id: string | null;
-  /** open = todo, in_progress = doing, waiting_blocked = waiting + blocked. */
+  /** open = todo, in_progress = doing, in_review = review, waiting_blocked = waiting + blocked. */
   wp_counts: WpCounts;
   progress_basis: ProgressBasis;
   stalled_blocked: boolean;
@@ -502,7 +502,7 @@ export async function getProjectDetail(db: D1Database, id: string, by?: Caller) 
     project: omitInternal(await toProjectOut(db, project, wpRows), by),
     progress: computeProjectProgress(project, wpRows),
     workpackages: buildWpTree(
-      (await withPersonOuts(db, project, wpRows)).map((w) => ({
+      (await withPersonOuts(db, project, wpRows, by)).map((w) => ({
         ...w,
         ...baselineFields(items, "workpackage", w.id, w.end_date),
         critical: critical.has(w.id),
