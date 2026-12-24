@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.8.4 — 2026-12-24 (dependency security update)
+
+Security update of dependencies. No code, schema or MCP changes. No migration. `npm audit` reports 0 vulnerabilities (was 2: 1 critical, 1 low).
+
+- New override `vite` ^8.3.7 (8.3.4 → 8.4.6): fixes the critical advisory GHSA-p4f5-76q4-ffq7 (remote code execution through a Vite dev server that is exposed to the network). `vite` comes in through `vitest` and `agents`. This project does not start a network-exposed Vite dev server; `npm run dev` uses `wrangler dev`.
+- Override `hono` raised from ^4.13.16 to ^4.13.26 (4.13.23 → 4.13.28): fixes the low advisory GHSA-fchq-xxfc-3c5m in the AWS Lambda adapters, which this project does not use.
+
+Upgrade: `git fetch upstream && git merge upstream/main`, then `npm install`, `npm test`, `npm run check`, `npm run deploy`. No migration.
+
 ## v0.8.3 — 2026-12-24 (parent rules, login lifetime)
 
 No migration. Deploy only. No MCP tool added or removed, but writes on work packages with sub-work packages follow new rules, with new refusals (409) and warnings, listed below.
