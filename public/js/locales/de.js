@@ -612,6 +612,8 @@ export default {
   basisLabel: { derived: "Fortschritt aus Arbeitspaketen", manual: "Manuell" },
   basisDerived: "{done} von {total} Arbeitspaketen erledigt, gewichtet {pct}",
   basisManual: "von Hand gesetzt: {reason}",
+  progressCount: "{done} von {total} erledigt · {pct}",
+  progressPlanAt: "Plan {pct}",
   adjustProgress: "Fortschritt anpassen",
   adjustProgressTitle: "Fortschritt anpassen: {name}",
   adjustProgressHint: "Der Fortschritt wird nicht mehr mit dem Regler in der Liste verschoben. Neuen Wert hier setzen.",

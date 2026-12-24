@@ -599,6 +599,8 @@ export default {
   basisLabel: { derived: "Progress from work packages", manual: "Manual" },
   basisDerived: "{done} of {total} work packages done, weighted {pct}",
   basisManual: "set by hand: {reason}",
+  progressCount: "{done} of {total} done · {pct}",
+  progressPlanAt: "plan {pct}",
   adjustProgress: "Adjust progress",
   adjustProgressTitle: "Adjust progress: {name}",
   adjustProgressHint: "Progress is not moved with the slider in the list. Set the new value here.",

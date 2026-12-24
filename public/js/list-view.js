@@ -65,7 +65,7 @@ function projectRow(project, persons, onOpen) {
           h("div.list-next-date", fmtDate(milestone.due_date), lateChip(lateness(milestone.due_date, "open"))),
         )
       : cell(t("none")),
-    cell(progressBar(project.progress)),
+    cell(progressBar(project.progress, undefined, { plan: project.progress_plan, basis: project.progress_basis })),
     cell(owner),
     cell(wpCounts(project.wp_counts)),
     cell(fmtDateTime(project.last_activity)),

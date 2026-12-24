@@ -1,5 +1,6 @@
 import type { Caller, Env, Identity, OwnerKind } from "../types";
 import { createProject, getProjectDetail, listProjects, updateProject } from "../data/projects";
+import { progressPlan } from "../data/progress";
 import { healthByProject } from "../data/health";
 import { listWorkpackagesOut, upsertWorkpackage } from "../data/workpackages";
 import { mineWorkpackages, openWorkpackages, summary, upcomingWorkpackages } from "../data/portfolio";
@@ -105,7 +106,8 @@ route("GET", "/api/context/bundle", async ({ db, url }) => bundle(url, db));
 
 // ---- projects
 const todayUtc = (): string => new Date().toISOString().slice(0, 10);
-// Health is added here, not in listProjects / getProjectDetail: the MCP tools share those and must not change.
+// Health (and the detail's progress_plan) is added here, not in listProjects / getProjectDetail: the MCP tools share
+// those and must not change.
 route("GET", "/api/projects", async ({ db, url, by }) => {
   const cards = await listProjects(
     db,
@@ -123,7 +125,9 @@ route("POST", "/api/projects", async ({ db, req, by }) => createProject(db, awai
 route("GET", "/api/projects/:id", async ({ db, params, by }) => {
   const project = await getProjectDetail(db, params[0], by);
   const health = await healthByProject(db, todayUtc(), [params[0]]);
-  return { ...project, health: health.get(params[0]) ?? null };
+  const flat = (list: typeof project.workpackages): typeof project.workpackages => list.flatMap((w) => [w, ...flat(w.children as typeof list)]);
+  const plan = progressPlan(flat(project.workpackages), todayUtc(), project.project.progress_mode);
+  return { ...project, progress_plan: plan, health: health.get(params[0]) ?? null };
 });
 /** F9: read-only project report; format=md|html|pdf. Returns a ready Response (not JSON). */
 route("GET", "/api/projects/:id/report", async ({ db, env, url, params }) =>

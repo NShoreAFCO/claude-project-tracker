@@ -77,14 +77,33 @@ export function ageDays(ymd, today = new Date()) {
   );
 }
 
-export function progressBar(pct, label) {
-  const v = Math.max(0, Math.min(100, Number(pct) || 0));
+/** `plan`: where progress should be today (a mark on the bar); `basis`: the counts named in the tooltip. */
+export function progressBar(pct, label, { plan, basis } = {}) {
+  const clamp = (n) => Math.max(0, Math.min(100, Number(n) || 0));
+  const v = clamp(pct);
+  const at = plan === null || plan === undefined ? null : clamp(plan);
+  const counted = basis?.mode !== "manual" && basis?.total > 0;
+  let tip = null;
+  if (counted || at !== null) {
+    const now = counted ? t("progressCount", { done: basis.done, total: basis.total, pct: fmtPct(v) }) : fmtPct(v);
+    tip = at === null ? now : `${now} · ${t("progressPlanAt", { pct: fmtPct(at) })}`;
+  }
   return h(
     "div.progress-row",
+    { title: tip },
     h(
       "div.bar",
-      { role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": v, "aria-label": label || t("progress") },
+      {
+        role: "progressbar",
+        "aria-valuemin": 0,
+        "aria-valuemax": 100,
+        "aria-valuenow": v,
+        "aria-valuetext": tip,
+        "aria-label": label || t("progress"),
+      },
       h("span", { style: { width: `${v}%` } }),
+      // shifted by its own share of the width, so the mark stays inside the bar at 0 and 100
+      at === null ? null : h("i.plan-mark", { dataset: { plan: String(at) }, style: { left: `${at}%`, transform: `translateX(-${at}%)` } }),
     ),
     h("span.pct", fmtPct(v)),
   );

@@ -318,6 +318,7 @@ button.badge {
 
 /* ---- progress */
 .bar {
+  position: relative;
   height: 0.6rem;
   background: var(--color-tint);
   border: 1px solid var(--color-border);
@@ -328,6 +329,15 @@ button.badge {
   display: block;
   height: 100%;
   background: var(--color-primary);
+}
+/* plan mark: the halo keeps it visible on the filled and on the empty part */
+.bar > .plan-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--color-text-strong);
+  box-shadow: 0 0 0 1px var(--color-surface);
 }
 .progress-row {
   display: flex;

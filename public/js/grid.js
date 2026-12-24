@@ -273,8 +273,8 @@ function card(p, persons, blockedIds = null) {
       h("div.status-row", personBadge(owner, { label: t("fOwner") })),
       flagChips(p, blockedIds),
       p.summary ? h("p.summary", p.summary) : null,
-      progressBar(p.progress),
-      h("div.meta", basisLabel(p.progress_basis)),
+      progressBar(p.progress, undefined, { plan: p.progress_plan, basis: p.progress_basis }),
+      p.progress_basis?.mode === "manual" ? h("div.meta", basisLabel(p.progress_basis)) : null,
       h("div.meta", h("span", t("lastActivity"), ": ", h("b", fmtDateTime(p.last_activity)))),
     ),
     p.blocked?.length
