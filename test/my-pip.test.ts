@@ -16,32 +16,34 @@ beforeEach(async () => {
 const ME = "p-me";
 const other = { person_id: "p-other", name: "Other" };
 const mine = { person_id: ME, name: "Me" };
-const project = { owner: other, decision_maker: other };
+const none = new Set<string>();
 const wp = (extra: any = {}) => ({ status: "todo", effective_owner: other, reviewer: null, children: [], ...extra });
 
 describe("pipFor", () => {
   it("marks my open leaf, with an own or inherited owner", () => {
-    for (const status of ["todo", "doing", "blocked", "waiting", "review"]) expect(pipFor(wp({ status, effective_owner: mine }), ME, project)).toBe("own");
+    for (const status of ["todo", "doing", "blocked", "waiting", "review"]) expect(pipFor(wp({ status, effective_owner: mine }), ME, none)).toBe("own");
   });
 
   it("ignores finished, dropped, other and free-text owners", () => {
-    for (const status of ["done", "dropped"]) expect(pipFor(wp({ status, effective_owner: mine }), ME, project)).toBeNull();
-    expect(pipFor(wp(), ME, project)).toBeNull();
-    expect(pipFor(wp({ effective_owner: { text: ME } }), ME, project)).toBeNull();
-    expect(pipFor(wp({ effective_owner: null }), ME, project)).toBeNull();
+    for (const status of ["done", "dropped"]) expect(pipFor(wp({ status, effective_owner: mine }), ME, none)).toBeNull();
+    expect(pipFor(wp(), ME, none)).toBeNull();
+    expect(pipFor(wp({ effective_owner: { text: ME } }), ME, none)).toBeNull();
+    expect(pipFor(wp({ effective_owner: null }), ME, none)).toBeNull();
   });
 
-  it("marks a review where I am the reviewer, and nobody else's", () => {
-    expect(pipFor(wp({ status: "review", reviewer: mine }), ME, project)).toBe("own");
-    expect(pipFor(wp({ status: "review", reviewer: other }), ME, { owner: mine })).toBeNull();
-    expect(pipFor(wp({ status: "doing", reviewer: mine }), ME, project)).toBeNull();
+  it("marks a review the server names as mine, and no other", () => {
+    const ids = new Set(["r"]);
+    expect(pipFor(wp({ id: "r", status: "review" }), ME, ids)).toBe("own");
+    expect(pipFor(wp({ id: "x", status: "review", reviewer: mine }), ME, ids)).toBeNull();
+    expect(pipFor(wp({ id: "r", status: "doing" }), ME, ids)).toBeNull();
+    expect(pipFor(wp({ id: "r", status: "review", reviewer: mine }), ME, new Set())).toBeNull();
+    expect(pipFor(wp({ id: "r", status: "review", reviewer: mine }), ME, undefined)).toBeNull();
   });
 
-  it("gives a review without a reviewer to the project's owner and decision maker", () => {
-    const w = wp({ status: "review" });
-    expect(pipFor({ ...w }, ME, { owner: mine, decision_maker: other })).toBe("own");
-    expect(pipFor({ ...w }, ME, { owner: other, decision_maker: mine })).toBe("own");
-    expect(pipFor({ ...w }, ME, project)).toBeNull();
+  it("treats a work package whose sub-work packages are all dropped as one without any", () => {
+    const gone = wp({ status: "dropped", effective_owner: mine });
+    expect(pipFor(wp({ status: "doing", effective_owner: mine, children: [gone] }), ME, none)).toBe("own");
+    expect(pipFor(wp({ effective_owner: mine, children: [gone, wp()] }), ME, none)).toBeNull();
   });
 
   it("marks every ancestor of my work over 4 levels; own wins over below", () => {
@@ -49,18 +51,18 @@ describe("pipFor", () => {
     const l3 = wp({ children: [leaf] });
     const l2 = wp({ children: [wp(), l3] });
     const l1 = wp({ children: [l2] });
-    expect([l1, l2, l3, leaf].map((w) => pipFor(w, ME, project))).toEqual(["below", "below", "below", "own"]);
-    expect(pipFor(wp({ status: "review", reviewer: mine, children: [leaf] }), ME, project)).toBe("own");
+    expect([l1, l2, l3, leaf].map((w) => pipFor(w, ME, none))).toEqual(["below", "below", "below", "own"]);
+    expect(pipFor(wp({ id: "r", status: "review", children: [leaf] }), ME, new Set(["r"]))).toBe("own");
   });
 
   it("does not count a parent for its own owner", () => {
-    expect(pipFor(wp({ effective_owner: mine, children: [wp()] }), ME, project)).toBeNull();
+    expect(pipFor(wp({ effective_owner: mine, children: [wp()] }), ME, none)).toBeNull();
   });
 
   it("shows nothing without a person", () => {
     const w = wp({ effective_owner: { text: "x" }, children: [wp({ status: "review" })] });
-    expect(pipFor(w, null, { owner: { text: "x" } })).toBeNull();
-    expect(pipFor(wp({ effective_owner: mine }), null, project)).toBeNull();
+    expect(pipFor(w, null, none)).toBeNull();
+    expect(pipFor(wp({ effective_owner: mine }), null, none)).toBeNull();
   });
 
   it("walks a subtree once for all its ancestors", () => {
@@ -68,15 +70,21 @@ describe("pipFor", () => {
     const leaf = { status: "todo", children: [], get effective_owner() { reads++; return other; } };
     const l2 = wp({ children: [leaf] });
     const l1 = wp({ children: [l2] });
-    for (const w of [l1, l2]) pipFor(w, ME, project);
+    for (const w of [l1, l2]) pipFor(w, ME, none);
     expect(reads).toBe(1);
+  });
+
+  it("answers anew when the reviews change", () => {
+    const top = wp({ children: [wp({ id: "r", status: "review" })] });
+    expect(pipFor(top, ME, none)).toBeNull();
+    expect(pipFor(top, ME, new Set(["r"]))).toBe("below");
   });
 
   it("answers per person for the same nodes", () => {
     const top = wp({ children: [wp({ effective_owner: mine })] });
-    expect(pipFor(top, ME, project)).toBe("below");
-    expect(pipFor(top, "p-third", project)).toBeNull();
-    expect(pipFor(top, ME, project)).toBe("below");
+    expect(pipFor(top, ME, none)).toBe("below");
+    expect(pipFor(top, "p-third", none)).toBeNull();
+    expect(pipFor(top, ME, none)).toBe("below");
   });
 });
 

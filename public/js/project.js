@@ -411,10 +411,12 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
   };
 
   let personNames = new Map();
+  let reviewIds = new Set(); // reviews waiting for the signed-in person, for the tree marks
   async function load() {
     try {
       const [d, persons] = await Promise.all([api.project(id), api.persons().catch(() => [])]);
       detail = d;
+      reviewIds = new Set(d.my_review_ids ?? []);
       personNames = new Map(persons.map((x) => [x.id, x.name]));
     } catch (e) {
       if (e.status !== 404) return toastError(e);
@@ -682,7 +684,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       dates,
       owner: personBadge(w.effective_owner, { inherited: !w.owner, label: w.owner ? t("fOwner") : t("inheritedOwner") }),
       progress: slider,
-      pip: pipFor(w, getMe()?.id ?? null, detail.project),
+      pip: pipFor(w, getMe()?.id ?? null, reviewIds),
       below: [
         depLine("dep-on", t("fDependsOn"), deps.dependsOn, jumpTo),
         depLine("dep-by", t("neededBy"), deps.neededBy, jumpTo),
