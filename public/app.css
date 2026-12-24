@@ -275,6 +275,9 @@ input[type="radio"] {
 .st-doing {
   --c: var(--status-doing);
 }
+.st-review {
+  --c: var(--status-active);
+}
 .st-idea,
 .st-waiting,
 .st-todo,

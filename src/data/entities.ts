@@ -395,7 +395,7 @@ export async function restoreEntity(
   kind: EntityKind,
   id: string,
   by: Caller,
-): Promise<{ restored: string; children: number }> {
+): Promise<{ restored: string; children: number; warnings?: ParentRule["warnings"] }> {
   checkKind(kind);
   // Restoring is an admin action (spec §4.2; the route and tool map to "restore" too).
   requireAction(by, "restore");
@@ -488,7 +488,7 @@ export async function restoreEntity(
     if (scheduled) await storeSchedule(db, projectId!);
     throw new NotFoundError(`${kind} ${id} is not in the trash`);
   }
-  return { restored: id, children: total(children) };
+  return { restored: id, children: total(children), ...(rule?.warnings.length ? { warnings: rule.warnings } : {}) };
 }
 
 const slugTaken = (slug: string) =>

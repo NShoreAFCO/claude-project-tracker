@@ -1,4 +1,4 @@
-import type { Caller, PersonOut, PersonRefOut, ProjectRow, WorkpackageRow, WpOwnerWarning } from "../types";
+import { WP_STATUSES, isStartedStatus, type Caller, type PersonOut, type PersonRefOut, type ProjectRow, type WorkpackageRow, type WpOwnerWarning } from "../types";
 import { ConflictError, LIVE, NotFoundError, ValidationError, diffFields, eventStmt, eventStmtIfChanged, now, slugify, type Diff } from "./util";
 import { activitySet, isSystem, projectActivityStmt, touchProject } from "./activity";
 import { dependsOnInput, issuesOf, recomputeScheduleStmts, scheduleBatch, storeSchedule, snapWp, type ScheduleIssue } from "./schedule";
@@ -9,13 +9,16 @@ import { omitInternal } from "./internal";
 import { isStoredText,ownerWarning, personOuts, personRefInput, personRefOut, resolvePersonRef } from "./persons";
 import {
   CLOSED_PROJECT_STATUSES,
+  TransitionError,
   VERIFICATIONS,
   ancestorsToReopen,
+  applyReviewRules,
   applyVerificationRules,
   applyWpRules,
   changesParentProgress,
   checkBlockedRef,
   childrenDropped,
+  entryReviewer,
   isClosedProjectStatus,
   isOpenWpStatus,
   isParentWp,
@@ -29,6 +32,7 @@ import {
   parentStatusWarning,
   parseBlockedBy,
   projectClosedError,
+  reviewerWarnings,
   verificationNotAboveSql,
   verifierInput,
   wpLabel,
@@ -101,13 +105,13 @@ export type WpOut = WorkpackageRow & {
 /** Write result: the work package plus the schedule issues that concern it (spec F4). */
 export type WpWriteOut = WpOut & { warnings: Array<ScheduleIssue | StatusWarning | WpOwnerWarning> };
 
-const STATUSES = ["todo", "doing", "blocked", "waiting", "done", "dropped"];
 export const ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 const DELIVERABLE_MAX = 500;
 const REVIEW_CHECK_MAX = 4000;
 const REVIEW_COMMAND_MAX = 500;
+const SEND_BACK_COMMENT_MAX = 2000;
 /**
  * Refused in review_command, so that what is shown is what is pasted: control characters (line breaks and tabs too),
  * line and paragraph separators, and invisible format characters (bidirectional controls, zero-width characters).
@@ -125,7 +129,7 @@ const isDay = (s: string): boolean => {
 /**
  * Actual dates (spec D2). Explicit values are validated in normalise(); this fills the automatic ones
  * (mutates `fields`; run after applyWpRules, which has already turned progress > 0 on a todo WP into doing):
- * - actual_start is set once, when the WP starts (status becomes doing or done, or progress rises above 0)
+ * - actual_start is set once, when the WP starts (status becomes doing, review or done, or progress rises above 0)
  *   and has none yet; it is never overwritten or cleared automatically.
  * - actual_end is set when the status becomes done and cleared when a done WP is reopened.
  * Explicit values win. The final pair must not be inverted or in the future (400).
@@ -134,7 +138,7 @@ export function applyActualDates(before: Pick<WorkpackageRow, "status" | "progre
   const prev = before?.status ?? "todo";
   const next = String(fields.status ?? prev);
   const started =
-    (next === "doing" || next === "done") && next !== prev
+    isStartedStatus(next) && next !== prev
       ? true
       : typeof fields.progress === "number" && fields.progress > 0 && fields.progress !== (before?.progress ?? 0);
   if (!("actual_start" in fields) && started && !before?.actual_start) fields.actual_start = today;
@@ -332,7 +336,7 @@ function normalise(input: Record<string, unknown>): Partial<Record<WpField, unkn
         v = v.trim();
         break;
       case "status":
-        if (!STATUSES.includes(String(v))) throw new ValidationError(`status must be one of ${STATUSES.join("|")}`);
+        if (!(WP_STATUSES as readonly string[]).includes(String(v))) throw new ValidationError(`status must be one of ${WP_STATUSES.join("|")}`);
         break;
       case "progress":
         if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 100) throw new ValidationError("progress must be 0..100");
@@ -499,7 +503,7 @@ export function planDrop(
 }
 
 /**
- * The write that sets a todo or doing parent to `status` by the parent rule (its sub-work packages changed): the
+ * The write that sets a todo or doing parent, or one in review, to `status` by the parent rule (its sub-work packages changed): the
  * status rules and actual dates of that transition, no warning (the event records it).
  */
 export function planParentSwitch(
@@ -548,7 +552,8 @@ export function planReopen(
 
 /**
  * Create, or update when input.id names an existing work package. `owner` is a person ref (id, email,
- * name) or free text; `priority_stakeholders` replaces the stored list.
+ * name) or free text; `priority_stakeholders` replaces the stored list. `event`: action and summary of an update's
+ * event, for a write that is more than an edit.
  */
 export async function upsertWorkpackage(
   db: D1Database,
@@ -556,6 +561,7 @@ export async function upsertWorkpackage(
   input: Record<string, unknown> & { id?: string },
   by: Caller,
   expectedVersion?: number,
+  event?: { action: string; summary: string },
 ): Promise<WpWriteOut> {
   const project = await db
     .prepare(`SELECT owner_person_id, owner_text, status FROM project WHERE id = ? AND ${LIVE()}`)
@@ -589,6 +595,12 @@ export async function upsertWorkpackage(
     owner?.miss
       ? [{ ...ownerWarning("owner", owner.text!, owner.miss), entity: "workpackage", entity_id: id, related_id: "" }]
       : [];
+  /** Entering review names the reviewer: the one given or stored, else the owner's person. */
+  const nameReviewer = async (): Promise<void> => {
+    const next = { ...existing, ...fields };
+    const people = await personOuts(db, [next.reviewer_person_id, next.owner_person_id, project.owner_person_id] as Array<string | null | undefined>);
+    fields.reviewer_person_id = entryReviewer(next, project.owner_person_id, (id) => people.has(id));
+  };
   if (existing) {
     if (existing.project_id !== projectId)
       throw new ValidationError(`workpackage ${existing.id} belongs to project ${existing.project_id}`);
@@ -605,11 +617,13 @@ export async function upsertWorkpackage(
       }
     }
     applyWpRules(existing, fields);
-    // Done only without open work below (the transition only: other edits of a done parent stay possible).
-    if (fields.status === "done" && existing.status !== "done") {
+    const entersReview = applyReviewRules(existing, fields);
+    // Done or review only without open work below (the transition only: other edits of such a parent stay possible).
+    if (entersReview || (fields.status === "done" && existing.status !== "done")) {
       const open = openDescendants(await listWorkpackages(db, projectId), existing.id);
       if (open.length) throw openSubWpsError(existing, open);
     }
+    if (entersReview) await nameReviewer();
     applyVerificationRules(existing, fields, by);
     applyActualDates(existing, fields);
     // F5: a gate-locked WP (or sub-WP) is not started without an override (pre-check here, guard in the batch).
@@ -696,8 +710,8 @@ export async function upsertWorkpackage(
             project_id: projectId,
             entity: "workpackage",
             entity_id: existing.id,
-            action: "update",
-            summary: `${String(next.title)}: ${Object.keys(diff).join(", ")}`,
+            action: event?.action ?? "update",
+            summary: event?.summary ?? `${String(next.title)}: ${Object.keys(diff).join(", ")}`,
             diff,
           }),
           ...(projectAct ? [projectAct] : []),
@@ -723,6 +737,7 @@ export async function upsertWorkpackage(
     const warnings = [
       ...issuesOf(schedule.issues, existing.id),
       ...ownWarnings,
+      ...reviewerWarnings(next as unknown as WorkpackageRow, entersReview || "reviewer_person_id" in diff),
       ...cascade.warnings,
       ...(await parentRuleWarnings(db, reopen)),
       ...ownerWarnings(existing.id),
@@ -736,6 +751,7 @@ export async function upsertWorkpackage(
   if (input.id !== undefined && !ID_RE.test(String(input.id))) throw new ValidationError("id must match ^[a-z0-9][a-z0-9-]{0,62}$");
   await checkParent(db, projectId, null, fields.parent_id);
   applyWpRules(null, fields);
+  if (applyReviewRules(null, fields)) await nameReviewer();
   applyVerificationRules(null, fields, by);
   applyActualDates(null, fields);
   // F5: no started WP below a gate-locked one (pre-check here, guard on the parent in the batch).
@@ -835,8 +851,27 @@ export async function upsertWorkpackage(
     if (!VERSION_GUARD_FAILED.test(String((e as Error)?.message ?? e))) throw e;
     throw new ConflictError("version conflict", await movedRow(db, reopen.read));
   });
-  const warnings = [...issuesOf(schedule.issues, id), ...(await parentRuleWarnings(db, reopen)), ...ownerWarnings(id)];
+  const warnings = [...issuesOf(schedule.issues, id), ...reviewerWarnings(row, true), ...(await parentRuleWarnings(db, reopen)), ...ownerWarnings(id)];
   return { ...(await getWpOut(db, project, id)), warnings };
+}
+
+/**
+ * The reviewer's "not yet": a WP in review goes back to doing, with a comment. One event carries the comment and the
+ * person; note and command stay stored until the next review replaces them. Everything else is upsertWorkpackage's.
+ */
+export async function sendBackWorkpackage(db: D1Database, id: string, comment: unknown, by: Caller, expectedVersion?: number): Promise<WpWriteOut> {
+  const text = typeof comment === "string" ? comment.trim() : "";
+  if (!text) throw new ValidationError("comment is required: say what is missing");
+  if (text.length > SEND_BACK_COMMENT_MAX) throw new ValidationError(`comment must be at most ${SEND_BACK_COMMENT_MAX} characters`);
+  const wp = await getWp(db, id);
+  if (!wp) throw new NotFoundError(`workpackage ${id} not found`);
+  if (wp.status !== "review")
+    throw new TransitionError(`work package ${wpLabel(wp)} is ${wp.status}, not in review: it cannot be sent back`, { code: "NOT_IN_REVIEW" });
+  // Written at the version read here, so a review that ended meanwhile is a version conflict.
+  return upsertWorkpackage(db, wp.project_id, { id, status: "doing" }, by, expectedVersion ?? wp.version, {
+    action: "send_back",
+    summary: `${wp.title}: sent back: ${text}`,
+  });
 }
 
 /** `rows`: the dropped sub-work packages as read (version guards); `after`: as written. */
@@ -866,7 +901,7 @@ export type ParentRule = {
   guards: D1PreparedStatement[];
   gateIds: string[];
   stmts: D1PreparedStatement[];
-  warnings: ParentReopened[];
+  warnings: Array<ParentReopened | ParentStatus>;
   /** Reopened parents whose gate lock is read after the write (parentRuleWarnings). */
   lockCheck: Map<string, { parent: WorkpackageRow; status: ReopenStatus }>;
   reopened: number;
@@ -916,17 +951,20 @@ export async function planParentRule(
       out.warnings.push(plan.warning);
       if (gated) out.lockCheck.set(parent.id, { parent, status });
       out.reopened++;
-    } else out.stmts.push(...planParentSwitch(db, projectId, parent, status, by, ts).stmts);
+    } else {
+      out.stmts.push(...planParentSwitch(db, projectId, parent, status, by, ts).stmts);
+      if (parent.status === "review") out.warnings.push(parentStatusWarning(parent, status));
+    }
   }
   return out;
 }
 
 /**
- * The parent rule's warnings once its write is stored: each PARENT_REOPENED, followed by PARENT_GATE_LOCKED when that
+ * The parent rule's warnings once its write is stored: PARENT_STATUS of a parent taken out of review; each PARENT_REOPENED, followed by PARENT_GATE_LOCKED when that
  * parent is gate-locked after the write (a lock the write lifted is not reported).
  */
-export async function parentRuleWarnings(db: D1Database, rule: ParentRule): Promise<Array<ParentReopened | ParentGateLocked>> {
-  const out: Array<ParentReopened | ParentGateLocked> = [];
+export async function parentRuleWarnings(db: D1Database, rule: ParentRule): Promise<Array<ParentReopened | ParentStatus | ParentGateLocked>> {
+  const out: Array<ParentReopened | ParentStatus | ParentGateLocked> = [];
   for (const w of rule.warnings) {
     out.push(w);
     const c = rule.lockCheck.get(w.entity_id);

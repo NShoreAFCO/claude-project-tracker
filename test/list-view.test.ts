@@ -24,6 +24,7 @@ const project = (id: string, over: Record<string, unknown> = {}) => ({
   wp_counts: {
     open: 1,
     in_progress: 2,
+    in_review: 5,
     waiting_blocked: 3,
     done: 4,
   },
@@ -76,6 +77,12 @@ describe("list view", () => {
     expect(rows).toHaveLength(3);
     expect(rows.map((row) => row.dataset.id)).toEqual(["b", "a", "c"]);
     expect(rows.every((row) => row.children.length === LIST_COLUMNS.length)).toBe(true);
+  });
+
+  it("shows the five counts, review between in progress and waiting", () => {
+    const counts = render([project("a")]).querySelector(".wp-counts")!;
+    expect(counts.textContent).toBe("1 / 2 / 5 / 3 / 4");
+    expect(counts.getAttribute("title")).toContain(t("list.wp.in_review", { n: 5 }));
   });
 
   it("shows a late target chip for an active project", () => {

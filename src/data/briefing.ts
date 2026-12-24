@@ -1,4 +1,4 @@
-import type { Caller } from "../types";
+import { WP_STATUSES, type Caller } from "../types";
 import { getProjectDetail } from "./projects";
 import { shapeProjectDetail } from "./project-views";
 import { readContext, tailSections, cutToBytes } from "./context-read";
@@ -73,7 +73,7 @@ export async function getBriefing(db: D1Database, projectId: string, wpId: strin
     `# ${p.title} (${p.id})`,
     `${p.status} | progress ${detail.progress}% | owner ${owner} | target ${p.target_date ?? "none"}${scope ? ` | scope ${scope}` : ""}`,
     ...(health ? [healthLine(health)] : []),
-    `WPs: ${["todo", "doing", "blocked", "waiting", "done", "dropped"].map((s) => `${c[s]} ${s}`).join(", ")}${c.overdue ? `, ${c.overdue} overdue` : ""}`,
+    `WPs: ${WP_STATUSES.map((s) => `${c[s]} ${s}`).join(", ")}${c.overdue ? `, ${c.overdue} overdue` : ""}`,
   ].join("\n");
 
   const ms = detail.milestones;

@@ -37,7 +37,18 @@ export interface Env {
 
 export type ProjectStatus = "idea" | "active" | "on_hold" | "done" | "abandoned";
 export type ProjectOrigin = "claude-web" | "claude-code" | "manual" | "mixed";
-export type WpStatus = "todo" | "doing" | "blocked" | "waiting" | "done" | "dropped";
+/** Every work package status (the one list: input checks, schemas and counts use it). */
+export const WP_STATUSES = ["todo", "doing", "review", "blocked", "waiting", "done", "dropped"] as const;
+export type WpStatus = (typeof WP_STATUSES)[number];
+/** Statuses that say the work has started, whatever the progress. */
+export const STARTED_WP_STATUSES = ["doing", "review", "done"] as const satisfies readonly WpStatus[];
+/**
+ * Started statuses that count for the gate lock whatever is below the work package: a person or agent set them. A
+ * parent's `doing` may come from the parent rule, so there it counts only with started work below it.
+ */
+export const SET_STARTED_WP_STATUSES = ["review", "done"] as const satisfies readonly WpStatus[];
+export const isStartedStatus = (s: unknown): boolean => (STARTED_WP_STATUSES as readonly unknown[]).includes(s);
+export const isSetStartedStatus = (s: unknown): boolean => (SET_STARTED_WP_STATUSES as readonly unknown[]).includes(s);
 export type BranchKind = "branch" | "fork" | "worktree";
 export type BranchStatus = "open" | "merged" | "closed" | "abandoned" | "stale";
 export type OwnerKind = "project" | "workpackage" | "branch";

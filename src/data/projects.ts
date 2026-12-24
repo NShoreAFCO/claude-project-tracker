@@ -124,7 +124,7 @@ export type ProjectCard = {
   owner_initials: string | null;
   /** Person id of the owner (for the Owner filter); null for a free-text or missing owner. */
   owner_id: string | null;
-  /** open = todo, in_progress = doing, waiting_blocked = waiting + blocked. */
+  /** open = todo, in_progress = doing, in_review = review, waiting_blocked = waiting + blocked. */
   wp_counts: WpCounts;
   progress_basis: ProgressBasis;
   stalled_blocked: boolean;

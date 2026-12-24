@@ -77,19 +77,20 @@ export type WpNode<T extends WorkpackageRow> = T & {
   children: WpNode<T>[];
 };
 
-export type WpCounts = { open: number; in_progress: number; waiting_blocked: number; done: number };
+export type WpCounts = { open: number; in_progress: number; in_review: number; waiting_blocked: number; done: number };
 
 /**
- * Leaf WPs (no children) by state (spec F3 card counts): open = todo, in_progress = doing,
+ * Leaf WPs (no children) by state (spec F3 card counts): open = todo, in_progress = doing, in_review = review,
  * waiting_blocked = waiting + blocked, done; dropped is not counted.
  */
 export function leafCounts(wps: WorkpackageRow[]): WpCounts {
   const parents = new Set(wps.filter((w) => w.parent_id && w.parent_id !== w.id).map((w) => w.parent_id));
-  const out = { open: 0, in_progress: 0, waiting_blocked: 0, done: 0 };
+  const out = { open: 0, in_progress: 0, in_review: 0, waiting_blocked: 0, done: 0 };
   for (const w of wps) {
     if (parents.has(w.id)) continue;
     if (w.status === "done") out.done++;
     else if (w.status === "doing") out.in_progress++;
+    else if (w.status === "review") out.in_review++;
     else if (w.status === "waiting" || w.status === "blocked") out.waiting_blocked++;
     else if (w.status === "todo") out.open++;
   }

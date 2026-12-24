@@ -121,7 +121,7 @@ export function shapeProjectDetail(detail: Detail, opts: ProjectViewOptions = {}
     const rows = status ? items.filter((w) => status.includes(w.status)) : items;
     return { project: header(detail), progress: detail.progress, workpackages: rows.map((w) => outlineRow(w, today)) };
   }
-  const counts = { items: items.length, todo: 0, doing: 0, blocked: 0, waiting: 0, done: 0, dropped: 0, overdue: 0 };
+  const counts = { items: items.length, todo: 0, doing: 0, review: 0, blocked: 0, waiting: 0, done: 0, dropped: 0, overdue: 0 };
   for (const w of items) {
     counts[w.status]++;
     if (isOverdue(w, today)) counts.overdue++;

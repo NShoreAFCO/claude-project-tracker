@@ -2,6 +2,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { installTestKeys, testCaller } from "./helpers";
+import { STARTS } from "./fixtures/starts";
 import { createProject } from "../src/data/projects";
 import { upsertWorkpackage } from "../src/data/workpackages";
 import { upsertMilestone } from "../src/data/milestones";
@@ -35,7 +36,7 @@ beforeAll(async () => {
   await installTestKeys();
 });
 
-describe("reopening a gate-locked parent", () => {
+describe.each(STARTS)("reopening a gate-locked parent (start: %s)", (_name, start) => {
   // Legacy data: a done sub-work package (progress 100) below an unstarted lock root. The reopened sub would keep its
   // progress and count as started below the lock: the reopen is a start of it, refused, and the lock stays.
   it("refuses a new sub-work package that would reopen it as started; the system may", async () => {
@@ -91,8 +92,8 @@ describe("reopening a gate-locked parent", () => {
     const g = await locked();
     const gateLocked = { current: { code: "GATE_LOCKED" } };
     const bot = await agent();
-    await expect(upsertWorkpackage(db, g.pid, { title: "New", parent_id: g.sub, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
-    await expect(applyChanges(db, g.pid, [{ op: "wp", title: "New", parent_id: g.sub, status: "doing" }], bot)).rejects.toMatchObject({
+    await expect(upsertWorkpackage(db, g.pid, { title: "New", parent_id: g.sub, ...start }, bot)).rejects.toMatchObject(gateLocked);
+    await expect(applyChanges(db, g.pid, [{ op: "wp", title: "New", parent_id: g.sub, ...start }], bot)).rejects.toMatchObject({
       failed: { code: "GATE_LOCKED" },
     });
     await expect(upsertWorkpackage(db, g.pid, { id: g.sub, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
@@ -113,7 +114,7 @@ async function lockedRoot() {
 const drop = { status: "dropped", drop_reason: "not now" };
 const gateLocked = { current: { code: "GATE_LOCKED" } };
 
-describe("an unstarted lock root comes back as todo", () => {
+describe.each(STARTS)("an unstarted lock root comes back as todo (start: %s)", (_name, start) => {
   it("dropping a locked work package with open sub-work packages passes and drops them", async () => {
     const g = await lockedRoot();
     const out = await upsertWorkpackage(db, g.pid, { id: g.top, ...drop }, await agent());
@@ -134,7 +135,7 @@ describe("an unstarted lock root comes back as todo", () => {
     expect([top.status, top.actual_start]).toEqual(["todo", null]);
     const locks = await gateLockedWpIds(db, g.pid);
     expect([locks.has(g.top), locks.has(g.a), locks.has(g.b)]).toEqual([true, true, true]);
-    await expect(upsertWorkpackage(db, g.pid, { id: g.a, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
+    await expect(upsertWorkpackage(db, g.pid, { id: g.a, ...start }, bot)).rejects.toMatchObject(gateLocked);
     await expect(upsertWorkpackage(db, g.pid, { id: g.b, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
     expect([(await row(g.a)).status, (await row(g.b)).status, (await row(g.top)).status]).toEqual(["todo", "dropped", "todo"]);
   });
@@ -146,7 +147,7 @@ describe("an unstarted lock root comes back as todo", () => {
     const s = (await upsertWorkpackage(db, g.pid, { title: "Sneaky", parent_id: g.top, ...drop }, bot)).id;
     await upsertWorkpackage(db, g.pid, { id: s, status: "todo" }, bot);
     expect((await row(g.top)).status).toBe("todo");
-    await expect(upsertWorkpackage(db, g.pid, { id: s, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
+    await expect(upsertWorkpackage(db, g.pid, { id: s, ...start }, bot)).rejects.toMatchObject(gateLocked);
     expect((await row(s)).status).toBe("todo");
   });
 
@@ -168,7 +169,7 @@ describe("an unstarted lock root comes back as todo", () => {
       ),
     ).rejects.toMatchObject({ failed: { index: 3, code: "GATE_LOCKED" } });
     await expect(
-      applyChanges(db, g.pid, [{ op: "wp", id: g.top, ...drop }, { op: "wp", id: g.a, status: "todo" }, { op: "wp", title: "Started", parent_id: g.top, status: "doing" }], bot),
+      applyChanges(db, g.pid, [{ op: "wp", id: g.top, ...drop }, { op: "wp", id: g.a, status: "todo" }, { op: "wp", title: "Started", parent_id: g.top, ...start }], bot),
     ).rejects.toMatchObject({ failed: { index: 2, code: "GATE_LOCKED" } });
     expect(await Promise.all([g.top, g.a, g.b].map(async (id) => (await row(id)).version))).toEqual(before);
     expect((await row(g.top)).status).toBe("todo");
@@ -203,7 +204,7 @@ describe("an unstarted lock root comes back as todo", () => {
   });
 });
 
-describe("a lock recorded between read and write", () => {
+describe.each(STARTS)("a lock recorded between read and write (start: %s)", (_name, start) => {
   afterEach(() => setAfterScheduleReadForTesting(null));
 
   /** A dropped, unstarted top work package with a dropped sub-work package; no gate yet. */
@@ -227,7 +228,7 @@ describe("a lock recorded between read and write", () => {
     expect([(await row(g.top)).status, (await row(g.a)).status]).toEqual(["todo", "todo"]);
     const locks = await gateLockedWpIds(db, g.pid);
     expect([locks.has(g.top), locks.has(g.a)]).toEqual([true, true]);
-    await expect(upsertWorkpackage(db, g.pid, { id: g.a, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
+    await expect(upsertWorkpackage(db, g.pid, { id: g.a, ...start }, bot)).rejects.toMatchObject(gateLocked);
   });
 
   it("passes in apply_changes and the lock holds", async () => {
@@ -247,7 +248,7 @@ describe("a lock recorded between read and write", () => {
       setAfterScheduleReadForTesting(null);
       await upsertMilestone(db, pid, { title: "Later gate", gate: true, requires: [required], unlocks: [g.top] }, A);
     });
-    await expect(upsertWorkpackage(db, pid, { id: g.a, status: "doing" }, await agent())).rejects.toMatchObject(gateLocked);
+    await expect(upsertWorkpackage(db, pid, { id: g.a, ...start }, await agent())).rejects.toMatchObject(gateLocked);
     expect([(await row(g.top)).status, (await row(g.a)).status]).toEqual(["todo", "todo"]);
   });
 });

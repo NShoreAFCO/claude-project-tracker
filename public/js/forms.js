@@ -12,7 +12,7 @@ export const changed = (project_id) => window.dispatchEvent(new CustomEvent("tra
 const opts = (prefix, values) => values.map((v) => [v, t(`${prefix}.${v}`)]);
 const PROJECT_STATUS = ["idea", "active", "on_hold", "done", "abandoned"];
 const ORIGINS = ["manual", "claude-web", "claude-code", "mixed"];
-const WP_STATUS = ["todo", "doing", "blocked", "waiting", "done", "dropped"];
+const WP_STATUS = ["todo", "doing", "review", "blocked", "waiting", "done", "dropped"];
 const BRANCH_STATUS = ["open", "merged", "closed", "abandoned", "stale"];
 const BRANCH_KINDS = ["branch", "fork", "worktree"];
 const CRITERIA = ["value", "quality", "risk", "effort", "token_efficiency"];
@@ -36,7 +36,7 @@ export function wpOptions(tree, excludeId, depth = 0, out = []) {
 const conflictSummary = (cur) => h("p", `${cur.title ?? ""} · v${cur.version}`);
 
 const CLOSED = ["done", "abandoned"];
-const OPEN_WP_STATUS = ["todo", "doing", "blocked", "waiting"];
+const OPEN_WP_STATUS = ["todo", "doing", "review", "blocked", "waiting"];
 /** Flat list of all WPs in a tree. */
 export function flatWps(tree, out = []) {
   for (const w of tree || []) {
@@ -45,7 +45,7 @@ export function flatWps(tree, out = []) {
   }
   return out;
 }
-/** WPs that keep a project from being closed as done (todo, doing, blocked, waiting). */
+/** WPs that keep a project from being closed as done (todo, doing, review, blocked, waiting). */
 export const openWps = (tree) => flatWps(tree).filter((w) => OPEN_WP_STATUS.includes(w.status));
 
 /** Returns project status select options with applicable access and completion restrictions. */

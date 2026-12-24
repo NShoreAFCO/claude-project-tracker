@@ -91,6 +91,7 @@ export default {
     abandoned: "Abandoned",
     todo: "To do",
     doing: "In progress",
+    review: "Needs review",
     blocked: "Blocked",
     waiting: "Waiting",
     dropped: "Dropped",
@@ -306,6 +307,7 @@ export default {
   followsProject: "Follows",
   followedByProject: "Follow-up",
   wpInProgress: "In progress",
+  wpInReview: "In review",
   wpWaitingBlocked: "Waiting / blocked",
 
   // closure dialog
@@ -368,6 +370,8 @@ export default {
     CLOSURE_FIELDS_MISSING: "Closing needs: {fields}.",
     DROP_REASON_MISSING: "A dropped work package needs a reason.",
     OPEN_SUBWPS: "There are open sub-work packages: {list}. Mark them done or dropped first.",
+    REVIEW_NEEDS_OPEN: "This work package is done or dropped. Reopen it before asking for a review.",
+    NOT_IN_REVIEW: "This work package is no longer in review.",
     PARENT_DROPPED: "A work package above is dropped: no open work can go below it. Reopen it first or choose another parent.",
     PARENT_PROGRESS: "The progress of this work package is calculated from its sub-work packages. Log on one of them, or set its status.",
     WP_DROPPED: "This work package is dropped. Set a status before logging progress on it.",
@@ -854,7 +858,7 @@ export default {
       wps: "Work packages",
       activity: "Last activity",
     },
-    wp: { open: "{n} open", in_progress: "{n} in progress", waiting_blocked: "{n} waiting or blocked", done: "{n} done" },
+    wp: { open: "{n} open", in_progress: "{n} in progress", in_review: "{n} in review", waiting_blocked: "{n} waiting or blocked", done: "{n} done" },
     empty: "No projects match the filters.",
     view: "View",
     cards: "Cards",

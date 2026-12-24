@@ -7,7 +7,7 @@
  * op its guards, its write, its event, its activity and reachStmts, then the schedule statements. Any guard
  * that fails aborts the whole batch; Phase C maps the D1 message to the failing op.
  */
-import type { Caller, MilestoneRow, WorkpackageRow, WpOwnerWarning } from "../types";
+import { isSetStartedStatus, isStartedStatus, type Caller, type MilestoneRow, type WorkpackageRow, type WpOwnerWarning } from "../types";
 import { initialsCandidates, isStoredText, matchInitials, ownerWarning, type ResolvedRef } from "./persons";
 import { requireAction, toolAction, type Action } from "../auth/permissions";
 import { isAgent } from "../auth/caller";
@@ -45,10 +45,12 @@ import {
 } from "./gates";
 import {
   ancestorsToReopen,
+  applyReviewRules,
   applyVerificationRules,
   applyWpRules,
   changesParentProgress,
   childrenDropped,
+  entryReviewer,
   openDescendants,
   openSubWpsError,
   parentGateLocked,
@@ -65,6 +67,7 @@ import {
   parentProgressError,
   parseBlockedBy,
   projectClosedError,
+  reviewerWarnings,
   verificationNotAboveSql,
 } from "./rules";
 import { dependsOnCycle, recomputeScheduleStmts, scheduleConflictError, snapMs, snapWp, type ScheduleIssue } from "./schedule";
@@ -240,7 +243,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
   }
   const literalJson = JSON.stringify([...literal]);
   const prefix = `${projectId}-`;
-  const [pRes, wRes, sRes, mRes, lRes, fwRes, fmRes, tRes] = await db.batch([
+  const [pRes, wRes, sRes, mRes, lRes, fwRes, fmRes, tRes, lpRes] = await db.batch([
     db.prepare("SELECT id, owner_person_id, owner_text, status, deleted_at FROM project WHERE id = ?").bind(projectId),
     db.prepare("SELECT * FROM workpackage WHERE project_id = ?").bind(projectId),
     db
@@ -259,11 +262,19 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     db.prepare("SELECT id, project_id, deleted_at FROM workpackage WHERE id IN (SELECT value FROM json_each(?)) AND project_id != ?").bind(literalJson, projectId),
     db.prepare("SELECT id, project_id, deleted_at FROM milestone WHERE id IN (SELECT value FROM json_each(?)) AND project_id != ?").bind(literalJson, projectId),
     db.prepare("SELECT id FROM workpackage WHERE substr(id, 1, ?) = ? AND project_id != ?").bind(prefix.length, prefix, projectId),
+    db
+      .prepare(
+        `SELECT id FROM person WHERE deleted_at IS NULL AND id IN (SELECT owner_person_id FROM project WHERE id = ?1
+         UNION SELECT owner_person_id FROM workpackage WHERE project_id = ?1 UNION SELECT reviewer_person_id FROM workpackage WHERE project_id = ?1)`,
+      )
+      .bind(projectId),
   ]);
-  const project = pRes.results[0] as { status: string; deleted_at: string | null } | undefined;
+  const project = pRes.results[0] as { owner_person_id: string | null; status: string; deleted_at: string | null } | undefined;
   if (!project || project.deleted_at) throw toOpError(new NotFoundError(`project ${projectId} not found`), null);
   const closed = isClosedProjectStatus(project.status);
 
+  /** Live owners and reviewers of the project, plus those the ops name (possible reviewers). */
+  const livePeople = new Set((lpRes.results as Array<{ id: string }>).map((r) => r.id));
   const wps = new Map<string, Wp>();
   for (const w of wRes.results as WorkpackageRow[]) wps.set(w.id, { ...w, stake: [] });
   for (const s of sRes.results as Array<{ workpackage_id: string; person_id: string }>) wps.get(s.workpackage_id)?.stake.push(s.person_id);
@@ -429,7 +440,6 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
   const startGuardPlan = (wp: Wp | null, next: Obj, derived = false): { stmts: D1PreparedStatement[]; ids: string[] } => {
     const out = { stmts: [] as D1PreparedStatement[], ids: [] as string[] };
     if (by.channel === "system" || !enforced) return out;
-    const started = (s: unknown) => s === "doing" || s === "done";
     const status = next.status !== undefined ? next.status : (wp?.status ?? "todo");
     const progress = typeof next.progress === "number" ? next.progress : (wp?.progress ?? 0);
     // A parent's doing from the rule counts as started only with started, not overridden work below it.
@@ -438,7 +448,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
       wp && ruleDoing && progress <= 0 && status !== wp.status
         ? lockStartedIds([...wps.values()].map((w) => (w.id === wp.id ? { ...w, status: "doing" } : w))).has(wp.id)
         : false;
-    const startedAfter = progress > 0 || status === "done" || (status === "doing" && (!ruleDoing || below || status === wp?.status));
+    const startedAfter = progress > 0 || isSetStartedStatus(status) || (status === "doing" && (!ruleDoing || below || status === wp?.status));
     const oldParent = wp?.parent_id ?? null;
     const parent = next.parent_id !== undefined ? ((next.parent_id as string | null) ?? null) : oldParent;
     const parentChanged = !!wp && next.parent_id !== undefined && parent !== oldParent;
@@ -446,7 +456,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     let cached: ReturnType<typeof locks> | undefined;
     const lk = () => (cached ??= locks());
     if (wp) {
-      const toStarted = started(next.status) && next.status !== wp.status;
+      const toStarted = isStartedStatus(next.status) && next.status !== wp.status;
       const progressChange = typeof next.progress === "number" && next.progress !== wp.progress;
       if ((toStarted && !ruleDoing) || progressChange) {
         const gates = lk().by.get(wp.id) ?? [];
@@ -562,6 +572,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
         const plan = planParentSwitch(db, projectId, row, status, by, now());
         stmts.push(...plan.stmts);
         serverChanged(i, row, plan.after);
+        if (row.status === "review") statusWarnings.push({ op: i, ...parentStatusWarning(row, status) });
       }
     }
     // Read after the op: the warning names the gates that still lock a reopened ancestor (not a lock the op lifted).
@@ -610,13 +621,18 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
       if (typeof v !== "string") owner = { person_id: null, text: null };
       else owner = isStoredText(stored, v) ? resolvePerson(v) : resolveOwner(v);
       fields.owner_person_id = owner.person_id;
+      if (owner.person_id) livePeople.add(owner.person_id);
       fields.owner_text = owner.text;
     }
     const reviewer = reviewerRef(input.reviewer);
     if (reviewer !== undefined) {
       fields.reviewer_person_id = reviewer === null ? null : resolvePerson(reviewer).person_id;
       if (reviewer !== null && !fields.reviewer_person_id) throw reviewerError(reviewer);
+      if (fields.reviewer_person_id) livePeople.add(String(fields.reviewer_person_id));
     }
+    const nameReviewer = (): void => {
+      fields.reviewer_person_id = entryReviewer({ ...existing, ...fields }, project!.owner_person_id, (id) => livePeople.has(id));
+    };
     let stakeholders: string[] | undefined;
     if (input.priority_stakeholders !== undefined) {
       const v = input.priority_stakeholders;
@@ -683,10 +699,12 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
         }
       }
       applyWpRules(existing, fields);
-      if (fields.status === "done" && existing.status !== "done") {
+      const entersReview = applyReviewRules(existing, fields);
+      if (entersReview || (fields.status === "done" && existing.status !== "done")) {
         const open = openDescendants(wps.values(), existing.id);
         if (open.length) throw openSubWpsError(existing, open);
       }
+      if (entersReview) nameReviewer();
       applyVerificationRules(existing, fields, by);
       applyActualDates(existing, fields);
       const gateGuard = startGuardPlan(existing, fields, derived);
@@ -745,6 +763,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
         stake: stakeholders ?? existing.stake,
       };
       wps.set(existing.id, after);
+      statusWarnings.push(...reviewerWarnings(after, entersReview || "reviewer_person_id" in diff).map((w) => ({ op: i, ...w })));
       const dropped = changed.includes("status") && after.status === "dropped" ? dropChildren(i, after) : [];
       const parents =
         changed.includes("status") || changed.includes("parent_id") || changed.includes("progress")
@@ -763,6 +782,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
     if (id0 !== undefined && !ID_RE.test(id0)) throw new ValidationError("id must match ^[a-z0-9][a-z0-9-]{0,62}$");
     checkParent(null, fields.parent_id);
     applyWpRules(null, fields);
+    if (applyReviewRules(null, fields)) nameReviewer();
     applyVerificationRules(null, fields, by);
     applyActualDates(null, fields);
     const gateGuard = startGuardPlan(null, fields);
@@ -805,6 +825,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
       ...reachStmts(db, projectId, by),
     ];
     wps.set(id, { ...row, stake: stakeholders ?? [] });
+    statusWarnings.push(...reviewerWarnings(row, true).map((w) => ({ op: i, ...w })));
     taken.add(id);
     targeted.add(id);
     createdBy.set(id, i);

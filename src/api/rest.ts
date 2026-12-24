@@ -1,7 +1,7 @@
 import type { Caller, Env, Identity, OwnerKind } from "../types";
 import { createProject, getProjectDetail, listProjects, updateProject } from "../data/projects";
 import { healthByProject } from "../data/health";
-import { listWorkpackagesOut, upsertWorkpackage } from "../data/workpackages";
+import { listWorkpackagesOut, sendBackWorkpackage, upsertWorkpackage } from "../data/workpackages";
 import { mineWorkpackages, openWorkpackages, summary, upcomingWorkpackages } from "../data/portfolio";
 import { listMilestones, upsertMilestone } from "../data/milestones";
 import { listRisks, upsertRisk, type RiskType } from "../data/risks";
@@ -247,6 +247,11 @@ route("POST", "/api/workpackages/:id/gate-override", async ({ db, req, by, param
   const { reason } = await readJson(req);
   return overrideGateLock(db, params[0], reqStr(reason, "reason"), by);
 });
+/** The reviewer sends a WP in review back to doing; body {comment, expected_version}. */
+route("POST", "/api/workpackages/:id/send-back", async ({ db, req, by, params }) => {
+  const { comment, expected_version } = await readJson(req);
+  return sendBackWorkpackage(db, params[0], comment, by, optNum(expected_version));
+});
 
 route("GET", "/api/milestones", async ({ db, url }) => listMilestones(db, reqStr(url.searchParams.get("project_id"), "project_id")));
 route("POST", "/api/milestones", async ({ db, req, by }) => {
@@ -477,6 +482,7 @@ export async function handleApi(request: Request, env: Env, identity: Identity &
           !path.endsWith("/assign") &&
           !path.endsWith("/move-workpackages") &&
           !path.endsWith("/gate-override") &&
+          !path.endsWith("/send-back") &&
           !path.startsWith("/api/trash/");
         if (out instanceof Response) return out;
         return json(out, created ? 201 : 200);

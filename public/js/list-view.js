@@ -11,6 +11,7 @@ const cell = (...children) => h("td", ...children);
 function wpCounts(counts = {}) {
   const open = counts.open ?? 0;
   const inProgress = counts.in_progress ?? 0;
+  const inReview = counts.in_review ?? 0;
   const waitingBlocked = counts.waiting_blocked ?? 0;
   const done = counts.done ?? 0;
 
@@ -20,11 +21,12 @@ function wpCounts(counts = {}) {
       title: [
         t("list.wp.open", { n: open }),
         t("list.wp.in_progress", { n: inProgress }),
+        t("list.wp.in_review", { n: inReview }),
         t("list.wp.waiting_blocked", { n: waitingBlocked }),
         t("list.wp.done", { n: done }),
       ].join(" / "),
     },
-    `${open} / ${inProgress} / ${waitingBlocked} / ${done}`,
+    `${open} / ${inProgress} / ${inReview} / ${waitingBlocked} / ${done}`,
   );
 }
 

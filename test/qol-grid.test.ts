@@ -155,6 +155,13 @@ describe("grid render", () => {
     expect(card().children.map(classOf)).toEqual(["head", "card-target", "underlay-wp card-box wp-counts", "card-minor"]);
   });
 
+  it("the work package box shows five counts; a card without the review count shows 0", () => {
+    state.projects = [full("a", { wp_counts: { open: 1, in_progress: 2, in_review: 5, waiting_blocked: 0, done: 3 } }), full("b")];
+    renderGrid(main as any, state);
+    const numbers = main.querySelectorAll(".wp-counts").map((box: FEl) => box.querySelectorAll("b").map((b: FEl) => b.textContent));
+    expect(numbers).toEqual([["1", "2", "5", "0", "3"], ["1", "2", "0", "0", "3"]]);
+  });
+
   it("375 px: cards sit in one fluid .cards container and long box titles are single-line ellipsis boxes", () => {
     renderGrid(main as any, state);
     const cards = main.querySelector(".cards")!;

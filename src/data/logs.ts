@@ -258,12 +258,14 @@ export async function logProgress(
   }
   // A WP that becomes done between the read and the write must not take an unauthorised progress log.
   const doneGuard = plog && !wasDone ? [doneGuardStmt(db, plog.id)] : [];
-  // Spec F3, D21 (b): a progress log on a todo WP moves it to doing; progress >= 100 finishes it. A log without
+  // Spec F3, D21 (b): a progress log on a todo WP moves it to doing; progress >= 100 finishes it, but not one in
+  // review: only the reviewer (or a status write) ends that, so it takes the value and stays. A log without
   // progress on a todo parent starts nothing: the parent rule alone sets its status (null: no parent).
+  const inReview = plog?.status === "review";
   const ruleStatus =
     plog && progress === null && plog.status === "todo" ? parentRuleStatus(await listWorkpackages(db, input.project_id), plog.id) : null;
   const nextStatus = plog
-    ? progress !== null && progress >= 100
+    ? progress !== null && progress >= 100 && !inReview
       ? "done"
       : plog.status === "todo"
         ? (ruleStatus ?? "doing")
@@ -271,7 +273,7 @@ export async function logProgress(
     : null;
   // F2: progress >= 100 completes the WP; with a verification method the caller's person verifies it
   // (no person: refused, and re-checked by a guard first in the batch in case a verification appears meanwhile).
-  const completes = !!plog && !wasDone && progress !== null && progress >= 100;
+  const completes = !!plog && !wasDone && !inReview && progress !== null && progress >= 100;
   const verifier = by.personId ?? null;
   const needsVerifier = completes && (plog!.verification ?? "none") !== "none";
   if (needsVerifier && !verifier) throw verificationRequiredError(String(plog!.verification));
@@ -291,14 +293,15 @@ export async function logProgress(
     );
     if (plog.actual_end !== today) diff.actual_end = [plog.actual_end ?? null, today];
   } else if (plog && progress !== null) {
-    const verify = "? >= 100 AND status != 'done' AND verification != 'none' AND verified_by IS NULL";
+    // `review` keeps its status, as nextStatus above (the version guard rules out a status change since the read).
+    const verify = "? >= 100 AND status NOT IN ('done', 'review') AND verification != 'none' AND verified_by IS NULL";
     stmts.push(
       db
         .prepare(
-          `UPDATE workpackage SET progress = ?, status = CASE WHEN ? >= 100 THEN 'done' WHEN status = 'todo' THEN 'doing' ELSE status END,
+          `UPDATE workpackage SET progress = ?, status = CASE WHEN ? >= 100 AND status != 'review' THEN 'done' WHEN status = 'todo' THEN 'doing' ELSE status END,
             blocked_since = CASE WHEN ? >= 100 THEN NULL ELSE blocked_since END, waiting_reason = CASE WHEN ? >= 100 THEN NULL ELSE waiting_reason END,
             verified_by = CASE WHEN ${verify} THEN ? ELSE verified_by END, verified_at = CASE WHEN ${verify} THEN ? ELSE verified_at END,
-            actual_start = COALESCE(actual_start, ?), actual_end = CASE WHEN ? >= 100 AND status != 'done' THEN ? ELSE actual_end END,
+            actual_start = COALESCE(actual_start, ?), actual_end = CASE WHEN ? >= 100 AND status NOT IN ('done', 'review') THEN ? ELSE actual_end END,
             version = version + 1, updated_at = ?${act.sql} WHERE id = ?`,
         )
         .bind(progress, progress, progress, progress, progress, verifier, progress, ts, today, progress, today, ts, ...act.params, plog.id),
@@ -312,7 +315,7 @@ export async function logProgress(
         .bind(today, ts, ...act.params, plog.id),
     );
   } else if (plog && !plog.actual_start && plog.status !== "dropped" && nextStatus !== "todo") {
-    // D21 (b): a log on a WP under way (doing, blocked, waiting) without an actual start records it once.
+    // D21 (b): a log on a WP under way (doing, review, blocked, waiting) without an actual start records it once.
     stmts.push(
       db
         .prepare(`UPDATE workpackage SET actual_start = COALESCE(actual_start, ?), version = version + 1, updated_at = ?${act.sql} WHERE id = ?`)

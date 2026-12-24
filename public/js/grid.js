@@ -236,6 +236,7 @@ function card(p, persons, blockedIds = null) {
         [
           ["wpOpen", wp.open],
           ["wpInProgress", wp.in_progress],
+          ["wpInReview", wp.in_review ?? 0],
           ["wpWaitingBlocked", wp.waiting_blocked],
           ["wpDone", wp.done],
         ].map(([key, n]) => h("span.wp-count", t(key), " ", h("b", String(n)))),
