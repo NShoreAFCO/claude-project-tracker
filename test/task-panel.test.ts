@@ -141,6 +141,19 @@ describe("task panel in the project dialog", () => {
   /** Lets the dialog's result reach the caller. */
   const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+  it("shows an open sent-back comment first, as plain text with the person and the day", async () => {
+    const comment = "The **total** is missing.\nSee page 2.";
+    api.project.mockImplementation(async () => ({ ...detail(), sent_back: { a: { comment, by: "Rita", at: "2026-12-24T17:30:00.000Z" } } }));
+    await open();
+    dispatch(doc, name("a"), "click");
+    const body = panel("a").querySelector(".wp-panel-body")!;
+    expect(body.childNodes[0].textContent).toBe("Sent back");
+    expect(body.childNodes[1].textContent).toBe(`By Rita on ${fmtDate("2026-12-24")}`);
+    expect(body.querySelector(".wp-panel-sent-back")!.textContent).toBe(comment);
+    dispatch(doc, name("b"), "click");
+    expect(panel("b").querySelector(".wp-panel-sent-back")).toBeNull();
+  });
+
   it("the name is a button that toggles its panel; the folded description line is gone", async () => {
     await open();
     const btn = name("a");

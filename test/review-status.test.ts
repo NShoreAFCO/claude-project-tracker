@@ -391,6 +391,37 @@ describe("send back", () => {
     await expect(set(pid, w.id, { status: "review" })).rejects.toMatchObject({ status: 400 });
   });
 
+  it("the project detail carries the open comment until the next review or the end; MCP's detail does not", async () => {
+    const pid = await project();
+    const w = await add(pid, review);
+    const quiet = await add(pid, review);
+    const sentBack = async (email = EDITOR_EMAIL) => {
+      const res = await call(`/api/projects/${pid}`, { jwt: await userJwt(email), envOverride });
+      return ((await res.json()) as any).sent_back;
+    };
+    expect(await sentBack()).toEqual({});
+    await send(w.id, { comment: "First line: no total.\nSecond line." });
+    const by = (await db.prepare("SELECT name FROM person WHERE id = ?").bind(EDITOR.personId).first<{ name: string }>())!.name;
+    const open = { [w.id]: { comment: "First line: no total.\nSecond line.", by, at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) } };
+    expect(await sentBack()).toEqual(open);
+    expect(await sentBack(VIEWER_EMAIL)).toEqual(open);
+    expect(await getProjectDetail(db, pid, EDITOR)).not.toHaveProperty("sent_back");
+    // other changes keep it, also a new title and another open status
+    await set(pid, w.id, { title: "Renamed", status: "blocked", blocked_by: "supplier" });
+    expect(await sentBack()).toEqual(open);
+    await set(pid, w.id, review);
+    expect(await sentBack()).toEqual({});
+    // a second round shows the new comment only
+    await send(w.id, { comment: "Still open." });
+    expect((await sentBack())[w.id].comment).toBe("Still open.");
+    // done and reopened: the old comment does not come back
+    await set(pid, w.id, { status: "done" });
+    expect(await sentBack()).toEqual({});
+    await set(pid, w.id, { status: "doing" });
+    expect(await sentBack()).toEqual({});
+    expect((await row(quiet.id)).status).toBe("review");
+  });
+
   it("refuses a missing comment, another status, a stale version and a viewer", async () => {
     const pid = await project();
     const w = (await add(pid, review)).id;

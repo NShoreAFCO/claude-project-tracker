@@ -737,6 +737,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
         setTab("context", { owner_kind: "workpackage", owner_id: w.id });
         openDocViewer(d.id);
       },
+      sentBack: detail.sent_back?.[w.id],
       reviewActions: w.status === "review" ? reviewParts(w, leave) : null,
       actions: [
         w.status === "review" ? null : markDoneRowButton(id, w, leave, closeContext()),
