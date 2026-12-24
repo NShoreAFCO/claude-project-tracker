@@ -121,7 +121,7 @@ const HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,11}$/;
 
 /** Calendar day, validated: YYYY-MM-DD naming a real date. */
-const isDay = (s: string): boolean => {
+export const isDay = (s: string): boolean => {
   if (!DATE_RE.test(s)) return false;
   const t = Date.parse(`${s}T00:00:00Z`);
   return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s;

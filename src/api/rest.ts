@@ -2,6 +2,7 @@ import type { Caller, Env, Identity, OwnerKind } from "../types";
 import { createProject, getProjectDetail, listProjects, updateProject } from "../data/projects";
 import { healthByProject } from "../data/health";
 import { listWorkpackagesOut, sendBackWorkpackage, upsertWorkpackage } from "../data/workpackages";
+import { rescheduleWorkpackage } from "../data/reschedule";
 import { mineWorkpackages, openWorkpackages, summary, upcomingWorkpackages } from "../data/portfolio";
 import { listMilestones, upsertMilestone } from "../data/milestones";
 import { listRisks, upsertRisk, type RiskType } from "../data/risks";
@@ -258,6 +259,11 @@ route("POST", "/api/workpackages/:id/send-back", async ({ db, req, by, params })
   return sendBackWorkpackage(db, params[0], comment, by, optNum(expected_version));
 });
 
+/** A new end date: preview (dry_run) or write; body {end_date, cascade, dry_run, versions}. */
+route("POST", "/api/workpackages/:id/reschedule", async ({ db, req, by, params }) =>
+  rescheduleWorkpackage(db, params[0], await readJson(req), by),
+);
+
 route("GET", "/api/milestones", async ({ db, url }) => listMilestones(db, reqStr(url.searchParams.get("project_id"), "project_id")));
 route("POST", "/api/milestones", async ({ db, req, by }) => {
   const { project_id, expected_version, ...input } = await readJson(req);
@@ -488,6 +494,7 @@ export async function handleApi(request: Request, env: Env, identity: Identity &
           !path.endsWith("/move-workpackages") &&
           !path.endsWith("/gate-override") &&
           !path.endsWith("/send-back") &&
+          !path.endsWith("/reschedule") &&
           !path.startsWith("/api/trash/");
         if (out instanceof Response) return out;
         return json(out, created ? 201 : 200);

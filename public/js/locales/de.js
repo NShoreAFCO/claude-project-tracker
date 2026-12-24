@@ -382,6 +382,7 @@ export default {
   },
   errCode: {
     REVIEW_NOTE_MISSING: "Eine Prüfung braucht eine Notiz: Beschreiben Sie, was zu prüfen ist.",
+    WP_NOT_OPEN: "Dieses Arbeitspaket ist erledigt oder verworfen. Öffnen Sie es erneut, bevor Sie einen neuen Termin setzen.",
     PROJECT_CLOSED:
       "Das Projekt ist abgeschlossen: Arbeitspakete können nicht hinzugefügt oder wieder geöffnet werden. Öffnen Sie zuerst das Projekt erneut.",
     PARENT_DELETED: "Stellen Sie zuerst das übergeordnete Element wieder her; es liegt noch im Papierkorb.",
@@ -916,4 +917,34 @@ export default {
     rows: "Liste",
   },
   // /list mode
+  // new date dialog
+  resched: {
+    title: "Neuer Termin: {name}",
+    date: "Neues Enddatum",
+    loading: "Es wird berechnet, was sich verschiebt…",
+    moves: "Was sich verschiebt",
+    notMoved: "Wird nicht verschoben",
+    notes: "Bitte prüfen",
+    span: "{from} → {to}",
+    reason: {
+      done: "bereits erledigt",
+      dropped: "verworfen",
+      locked: "durch ein Gate gesperrt",
+      undated: "Start- oder Enddatum fehlt",
+      cycle: "Teil einer zirkulären Abhängigkeit oder dahinter",
+    },
+    noteParent: "{label} endet am {date}, vor {item} ({end}).",
+    noteMilestone: "Meilenstein {label} ist am {date} fällig, bevor {item} endet ({end}).",
+    noteGate: "Gate {label} ist am {date} fällig, bevor {item} endet ({end}).",
+    save: "Speichern",
+    onlyThis: "Nur dieses",
+    moveToo: "Diese mitverschieben ({n})",
+    changed: "Inzwischen hat sich etwas geändert. Die Vorschau wurde neu geladen; bitte prüfen Sie sie erneut.",
+    waitingLink: "Ich warte auf jemanden",
+    dateLink: "Stattdessen neuen Termin setzen",
+    reasonLabel: "Warten auf",
+    checkBack: "Wieder nachfragen am",
+    checkBackPast: "Das Datum zum Nachfragen muss heute oder später sein.",
+  },
+  // /new date dialog
 };
