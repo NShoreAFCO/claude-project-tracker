@@ -1,6 +1,6 @@
 import { isPaused } from "../data/paused";
 
-export type HealthState ="on_hold" | "late" | "at_risk" | "stalled" | "on_track";
+export type HealthState = "on_hold" | "late" | "at_risk" | "stalled" | "on_track";
 
 export type HealthReason =
   | { kind: "on_hold" }

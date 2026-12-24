@@ -772,7 +772,6 @@ export default {
     decisions: "Decisions waiting on me",
     ask: "Ask again",
     doNext: "Do next",
-    stale: "Needs a new date",
     later: "Later and waiting",
     recent: "Recently changed",
     empty: {
@@ -789,7 +788,7 @@ export default {
     showLess: "Show fewer",
     newDate: "New date",
     viaProject: "via project",
-    locked: "Locked by a gate",
+    locked: "Locked: gate or milestone not reached",
     waitingOn: "Waiting on {reason}",
     // ready to close
     signOff: "Sign-off",
@@ -808,7 +807,7 @@ export default {
     copyCommand: "Copy command",
     sendBack: "Send back…",
     sendBackTitle: "Send back: {name}",
-    sendBackHint: "The work package goes back to Doing.",
+    sendBackHint: "The work package goes back to In progress.",
     sendBackSubmit: "Send back",
     comment: "What is missing?",
     sentBack: "Sent back.",
