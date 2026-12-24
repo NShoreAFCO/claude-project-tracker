@@ -118,6 +118,8 @@ export type ProjectCard = {
   status: string;
   origin: string;
   progress: number;
+  /** Where progress should be today; null without dated work packages or with manual progress. */
+  progress_plan: number | null;
   start_date: string | null;
   target_date: string | null;
   tags: string[];

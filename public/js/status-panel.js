@@ -7,7 +7,6 @@ import { gateDecisionPending } from "./schedule-ui.js";
 
 const LIMIT = 4;
 const RECENT_DAYS = 14;
-const WRITER_ROLES = ["editor", "decider", "admin"];
 
 const walk = (tree, out = []) => {
   for (const w of tree || []) {
@@ -34,20 +33,17 @@ const entry = (kind, x, extra = {}) => ({ kind, id: x.id, code: x.code || "", ti
 /** The four columns of a project detail for the person `me` (or null) on the day `today` (YYYY-MM-DD). */
 export function statusColumns(detail, { me, today }) {
   const all = walk(detail.workpackages);
-  const leaves = all.filter((w) => !w.children?.length);
+  // a work package whose sub-work packages are all dropped counts as one without any
+  const leaves = all.filter((w) => !w.children?.some((c) => c.status !== "dropped"));
   const p = detail.project;
   const isMe = (ref) => !!me?.id && ref?.person_id === me.id;
 
-  // mirrors the review list of "My work": no reviewer falls to the project's owner and decision maker
-  const reviews =
-    WRITER_ROLES.includes(me?.access_role) && !["done", "abandoned"].includes(p.status)
-      ? all
-          .filter((w) => w.status === "review" && (w.reviewer ? isMe(w.reviewer) : isMe(p.owner) || isMe(p.decision_maker)))
-          .sort((a, b) => compareCode(a.code, b.code))
-      : [];
-  const gates = isMe(p.decision_maker)
-    ? (detail.milestones || []).filter(gateDecisionPending).sort(byDate("due_date"))
-    : [];
+  // the server says which reviews wait for the caller (the rule of "My work"); a server without the field names none
+  const reviewIds = new Set(detail.my_review_ids ?? []);
+  const reviews = all.filter((w) => reviewIds.has(w.id)).sort((a, b) => compareCode(a.code, b.code));
+  const open = !["done", "abandoned"].includes(p.status);
+  const gates =
+    open && isMe(p.decision_maker) ? (detail.milestones || []).filter(gateDecisionPending).sort(byDate("due_date")) : [];
   const ask = all
     .filter((w) => w.status === "waiting" && w.waiting_until && ymd(w.waiting_until) <= today && isMe(w.effective_owner))
     .sort(byDate("waiting_until"));

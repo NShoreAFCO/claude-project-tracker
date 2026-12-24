@@ -281,7 +281,7 @@ Optional. It runs only when both `AUDIT_REPO` and `AUDIT_GITHUB_TOKEN` are set. 
 - **Popup (modal), tabs.**
   - **Overview:** description, WP tree, branches, scorecard, token cost, timeline, copy buttons (`claude --resume <session_id>`, `local_path`).
   - **Context** (§9.2).
-- **Gantt.** Hand-rolled SVG. Covers work packages with dates; work packages without dates go in a side list. Dates are never invented.
+- **Gantt.** Hand-rolled SVG. Covers work packages with dates; work packages without dates go in a side list. Dates are never invented. Dropped work packages and everything below them are hidden; a switch shows them and is kept in the address (`dropped=1`).
 - **Forms** for every entity, plus a read-only progress slider. Each open leaf row has a visible "Log progress" button that opens the log-progress dialog on that work package, pre-filled with its current progress (an absolute value, 0 to 100); "Adjust progress" stays in the row menu. Send `expected_version`; show a conflict dialog on 409.
 - **Inbox** of unassigned hook and webhook events, with an "assign to project" action, dismiss and restore (states `unmatched` to review, `dismissed`, `ignored` by a rule, `assigned`), and folder rules for hook events (ignore, or assign to a project; §6). The badge counts `unmatched` events only.
 - **R1 additions.** People view (`#/people`: list, add, edit; admins set the access role) and Trash (`#/trash`: restore, admin purge). Cards show owner initials, a red Blocked chip with its age, an amber Waiting chip with the count of waiting work packages, and a "Closure due" hint. Done is disabled with a tooltip and a visible hint while open work packages block it; closing a project opens a dialog for closure note, lessons learned and moving open work packages to a new or existing project. Rows have a ⋯ menu with Delete, which asks for confirmation naming the number of children. Context documents show a status badge and a release action.
@@ -533,10 +533,13 @@ Optional. It runs only when both `AUDIT_REPO` and `AUDIT_GITHUB_TOKEN` are set. 
 ## 27. Project page: status at a glance
 
 - **Panel.** The Overview opens with the health chip, all health reasons and the progress bar with plan mark, then four lists built from the loaded project detail (no extra request). The dialog heading shows the health chip only on the other tabs.
-  - **Now:** work packages without sub-work packages in `doing`, by end date (none last), then code.
-  - **Waiting on you:** reviews where the person is the reviewer (without one: the project's owner and decision maker; editor or above, open project), reached gates without a decision when the person is the decision maker, and own items (`effective_owner.person_id`) in `waiting` with `waiting_until` today or earlier. Otherwise, or without a person: "Nothing waiting on you".
+  - **Now:** work packages without sub-work packages in `doing`, by end date (none last), then code. Here and below, a work package whose sub-work packages are all dropped counts as one without any.
+  - **Waiting on you:** the reviews that "My work" lists for the person (the detail names them in `my_review_ids`, REST only), reached gates without a decision in an open project (not done or abandoned) when the person is the decision maker, and own items (`effective_owner.person_id`) in `waiting` with `waiting_until` today or earlier. Otherwise, or without a person: "Nothing waiting on you".
   - **Next:** `todo` work packages without sub-work packages that are not locked, by start date (none last), then code.
   - **Finished lately:** work packages without sub-work packages done in the last 14 days (`actual_end`), newest first.
   - Each list shows 4 entries and "+n more", which unfolds in place. An entry jumps to its row.
   - Four columns; two when the dialog is narrower than 900 px, one below 560 px.
+- **Work mark.** A tree row has a filled dot when it is work for the person (an open work package of theirs without sub-work packages other than dropped ones, or a review in `my_review_ids`), and a ring on a folded row with such work below it.
+- **Row actions.** Edit and the row menu show on hover, on focus and while the menu is open, and always on touch devices; the main action of a row is always shown.
+- **Baseline line.** A work package shows its baseline and slip only after a date has moved.
 - **Details.** Origin, repository, tags, baseline, resume command and folder sit in a folded block; repository, command and folder stay limited to editors and above.

@@ -111,7 +111,7 @@ route("GET", "/api/context/bundle", async ({ db, url }) => bundle(url, db));
 
 // ---- projects
 const todayUtc = (): string => new Date().toISOString().slice(0, 10);
-// Health, the sent-back comments (and the detail progress_plan) are added here, not in listProjects / getProjectDetail: the MCP
+// Health, the sent-back comments (and the detail progress_plan and my_review_ids) are added here, not in listProjects / getProjectDetail: the MCP
 // tools share those and must not change.
 route("GET", "/api/projects", async ({ db, url, by }) => {
   const cards = await listProjects(
@@ -132,7 +132,9 @@ route("GET", "/api/projects/:id", async ({ db, params, by }) => {
   const health = await healthByProject(db, todayUtc(), [params[0]]);
   const flat = (list: typeof project.workpackages): typeof project.workpackages => list.flatMap((w) => [w, ...flat(w.children as typeof list)]);
   const plan = progressPlan(flat(project.workpackages), todayUtc(), project.project.progress_mode);
-  return { ...project, progress_plan: plan, health: health.get(params[0]) ?? null, sent_back: await sentBackByWp(db, params[0]) };
+  // the page asks the query of My work which reviews wait for the caller, so both follow one rule; ids only
+  const myReviewIds = (await reviewsForMe(db, by, { project_id: params[0] })).map((w) => w.id);
+  return { ...project, progress_plan: plan, health: health.get(params[0]) ?? null, sent_back: await sentBackByWp(db, params[0]), my_review_ids: myReviewIds };
 });
 /** F9: read-only project report; format=md|html|pdf. Returns a ready Response (not JSON). */
 route("GET", "/api/projects/:id/report", async ({ db, env, url, params }) =>

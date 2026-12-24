@@ -113,6 +113,7 @@ describe("statusColumns", () => {
         wp("6", "waiting", { waiting_until: today, effective_owner: { text: "me" } }),
       ],
       {
+        my_review_ids: ["id-1", "id-3"],
         milestones: [
           { id: "g1", title: "Go", gate: true, decision_state: "pending", due_date: "2026-12-20" },
           { id: "g2", title: "Done gate", gate: true, decision_state: "go" },
@@ -125,15 +126,36 @@ describe("statusColumns", () => {
     expect(codes(columns(d).waiting)).toEqual(["1", "3", "Go", "4"]);
   });
 
-  it("Waiting on you: without a reviewer the owner gets it, a set reviewer does not", () => {
-    const d = detail([wp("1", "review"), wp("2", "review", { reviewer: other })], {}, { owner: mine });
-    expect(codes(columns(d).waiting)).toEqual(["1"]);
+  it("Waiting on you: reviews are the ones the server names, none without the field", () => {
+    const wps = [wp("2", "review"), wp("1", "review", { reviewer: other }), wp("3", "review", { reviewer: mine })];
+    const d = detail(wps, { my_review_ids: ["id-2", "id-1"] });
+    expect(codes(columns(d).waiting)).toEqual(["1", "2"]);
+    expect(columns(detail(wps)).waiting).toEqual([]);
   });
 
-  it("a viewer gets no reviews; nobody signed in gets nothing", () => {
-    const d = detail([wp("1", "review", { reviewer: mine }), wp("2", "waiting", { waiting_until: today, effective_owner: mine })]);
+  it("a viewer still gets ask-again items; nobody signed in gets nothing", () => {
+    const d = detail([wp("2", "waiting", { waiting_until: today, effective_owner: mine })], { my_review_ids: [] });
     expect(codes(columns(d, { id: "me", access_role: "viewer" }).waiting)).toEqual(["2"]);
     expect(columns(d, null).waiting).toEqual([]);
+  });
+
+  it("Waiting on you: no gates of a closed project", () => {
+    const milestones = [{ id: "g1", title: "Go", gate: true, decision_state: "pending" }];
+    for (const status of ["done", "abandoned"]) {
+      expect(columns(detail([], { milestones }, { status, decision_maker: mine })).waiting).toEqual([]);
+    }
+    expect(columns(detail([], { milestones }, { decision_maker: mine })).waiting).toHaveLength(1);
+  });
+
+  it("a work package whose sub-work packages are all dropped stays in its column", () => {
+    const gone = () => [wp("x", "dropped")];
+    const d = detail([
+      wp("1", "doing", {}, gone()),
+      wp("2", "todo", {}, gone()),
+      wp("3", "done", { actual_end: today }, gone()),
+    ]);
+    const c = columns(d);
+    expect([codes(c.now), codes(c.next), codes(c.finished)]).toEqual([["1"], ["2"], ["3"]]);
   });
 });
 
