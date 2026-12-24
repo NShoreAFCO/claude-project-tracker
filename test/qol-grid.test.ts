@@ -39,7 +39,7 @@ describe("completed filter", () => {
   });
   it("survives a reload via storage and the home reset forgets it", () => {
     const s = mem();
-    saveGridFilter({ completed: "only", tags: ["x"], status: "", owner: "" }, s);
+    saveGridFilter({ completed: "only", tags: ["x"], status: "", owner: "", view: "cards" }, s);
     const f: any = { status: "", tag: "", category: "", owner: "" };
     loadGridFilter(f, s);
     expect(f.completed).toBe("only");
@@ -127,7 +127,7 @@ describe("grid render", () => {
     main = doc.createElement("main");
     doc.body.append(main);
     state = {
-      filter: { status: "", tag: "", category: "", owner: "" },
+      filter: { status: "", tag: "", category: "", owner: "", view: "cards" },
       projects: [full("a"), full("b", { tags: ["x"] })],
       persons: [],
       summary: null,

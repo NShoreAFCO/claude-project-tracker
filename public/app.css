@@ -2952,26 +2952,21 @@ dialog.fixed .modal-foot {
   outline-offset: 2px;
 }
 .list-view .health-reason,
+.list-view .list-cat,
 .list-view .list-next-date,
 .list-view .wp-counts {
   font-size: 13px;
   color: var(--color-text-muted);
 }
 .list-view .health-reason {
-  max-width: 28ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 36ch;
+  overflow-wrap: anywhere;
 }
 .list-view .list-next-title {
   max-width: 24ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.list-view td.num,
-.list-view th:nth-child(8) {
-  text-align: right;
 }
 .list-view .progress-row {
   min-width: 90px;
