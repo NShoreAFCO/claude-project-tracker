@@ -456,6 +456,7 @@ export default {
   ganttProject: "Projekt",
   ganttAllProjects: "Alle Projekte",
   ganttDoneProjects: "Abgeschlossene Projekte ({n})",
+  ganttDropped: "Verworfene anzeigen ({n})",
   ganttCollapse: "{title} einklappen",
   ganttExpand: "{title} ausklappen",
   ganttOpenProject: "{title} öffnen",

@@ -443,6 +443,7 @@ export default {
   ganttProject: "Project",
   ganttAllProjects: "All projects",
   ganttDoneProjects: "Completed projects ({n})",
+  ganttDropped: "Show dropped ({n})",
   ganttCollapse: "Collapse {title}",
   ganttExpand: "Expand {title}",
   ganttOpenProject: "Open {title}",
