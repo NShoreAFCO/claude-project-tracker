@@ -61,14 +61,14 @@ function diffOf(e) {
   }
 }
 
-/** Events of a WP that show work: progress logs, or a change to doing/done or progress above 0. Notes never count. */
+/** Events of a WP that show work: progress logs, or a change to doing/review/done or progress above 0. Notes never count. */
 export function startEvidence(wp, events) {
   const mine = events.filter((e) => e.entity === "workpackage" && e.entity_id === wp.id && e.action !== "note");
   const out = [];
   for (const e of mine) {
     const d = diffOf(e);
     const worked =
-      e.action === "progress" || ["doing", "done"].includes(d.status?.[1]) || (typeof d.progress?.[1] === "number" && d.progress[1] > 0);
+      e.action === "progress" || ["doing", "review", "done"].includes(d.status?.[1]) || (typeof d.progress?.[1] === "number" && d.progress[1] > 0);
     if (worked && day(e.ts)) out.push({ date: day(e.ts), done: d.status?.[1] === "done", progress: e.action === "progress" });
   }
   // D21 (h): old progress events count as a start only if the WP is not in todo now
@@ -126,7 +126,7 @@ export function clamp({ start, end }, wp = {}) {
   return { start, end };
 }
 
-const STARTED = ["doing", "blocked", "waiting", "done"];
+const STARTED = ["doing", "review", "blocked", "waiting", "done"];
 
 /** D21 (e) for one WP. ctx: { project, parentStart, opening, events, git }. Existing dates are kept. */
 export function proposeWp(wp, ctx) {

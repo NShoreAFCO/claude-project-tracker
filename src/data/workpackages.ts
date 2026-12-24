@@ -6,7 +6,7 @@ import { WP_CATEGORIES, checkCategory, checkHuman } from "./categories";
 import { reachStmts } from "./milestones";
 import { gateGuardStmt, gateGuardedBatch, gateLockedError, gatesEnforced, lockingGates, startGuard, startedReopens } from "./gates";
 import { omitInternal } from "./internal";
-import { isStoredText,ownerWarning, personOuts, personRefInput, personRefOut, resolvePersonRef } from "./persons";
+import { isStoredText, ownerWarning, personOuts, personRefInput, personRefOut, resolvePersonRef } from "./persons";
 import {
   CLOSED_PROJECT_STATUSES,
   TransitionError,

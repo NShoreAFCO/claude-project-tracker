@@ -63,6 +63,19 @@ describe("barParts", () => {
     expect(done.overdue).toEqual({ from: d("2026-03-14"), to: d("2026-03-17"), closed: true });
   });
 
+  it("paused work has no overdue outline; it is back once the check-back day is reached", () => {
+    const waiting = { ...plan, status: "waiting", actual_start: "2026-03-02", waiting_until: "2026-03-20" };
+    const paused = barParts(waiting, "2026-03-15")!;
+    expect(paused.overdue).toBeNull();
+    expect(paused.actual).toEqual({ from: d("2026-03-02"), to: d("2026-03-11") });
+    expect(paused.extent).toEqual({ from: d("2026-03-01"), to: d("2026-03-11") });
+    expect(barParts(waiting, d("2026-03-19"))!.overdue).toBeNull();
+    expect(barParts(waiting, "2026-03-20")!.overdue).toEqual({ from: d("2026-03-11"), to: d("2026-03-21"), closed: false });
+    expect(barParts(waiting, "2026-03-21")!.overdue).not.toBeNull();
+    expect(barParts({ ...waiting, waiting_until: null }, "2026-03-15")!.overdue).not.toBeNull();
+    expect(barParts({ ...waiting, status: "blocked" }, "2026-03-15")!.overdue).not.toBeNull();
+  });
+
   it("nothing: null, dates are not invented", () => {
     expect(barParts({ status: "todo" }, "2026-03-05")).toBeNull();
   });
