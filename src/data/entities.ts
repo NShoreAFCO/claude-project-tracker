@@ -12,6 +12,7 @@ import type { Caller, WorkpackageRow } from "../types";
 import { POLICY } from "../policy";
 import { isAgent } from "../auth/caller";
 import { requireAction } from "../auth/permissions";
+import { withoutCommand } from "./internal";
 import { reachStmts } from "./milestones";
 import { agentGateRemovalError, gateClosedSql, gateGuardedBatch, gatesEnforced, startGuard } from "./gates";
 import { REDACTED_FIELDS } from "./persons";
@@ -95,12 +96,16 @@ async function trashedRow(db: D1Database, kind: EntityKind, id: string): Promise
   return r as Row & { deleted_at: string };
 }
 
-/** Event diff holding the whole row (each field [value, null]); contact data of persons is redacted (spec §4.1). */
+/**
+ * Event diff holding the whole row (each field [value, null]); contact data of persons (spec §4.1) and a work package's
+ * review command are redacted.
+ */
 function payloadDiff(kind: EntityKind, r: Row): Diff {
+  const redacted = kind === "person" ? REDACTED_FIELDS : kind === "workpackage" ? ["review_command"] : [];
   const d: Diff = {};
   for (const [k, v] of Object.entries(r)) {
     if (k === "deleted_at" || k === "deleted_by") continue;
-    d[k] = [kind === "person" && REDACTED_FIELDS.includes(k) && v !== null ? "[redacted]" : v, null];
+    d[k] = [redacted.includes(k) && v !== null ? "[redacted]" : v, null];
   }
   return d;
 }
@@ -518,7 +523,7 @@ export async function purgeEntity(
   const rowsOf = async (table: string, ids: string[]) =>
     ids.length ? (await db.prepare(`SELECT * FROM ${table} WHERE id ${IN_IDS} ORDER BY id`).bind(JSON.stringify(ids)).all()).results : [];
   const childRows = {
-    workpackages: await rowsOf("workpackage", children.workpackages),
+    workpackages: (await rowsOf("workpackage", children.workpackages)).map(withoutCommand),
     milestones: await rowsOf("milestone", children.milestones),
     context_docs: children.context_docs,
     risks: await rowsOf("risk", children.risks),

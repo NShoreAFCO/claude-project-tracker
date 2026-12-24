@@ -134,6 +134,12 @@ export interface WorkpackageRow {
   blocked_since: string | null;
   /** Optional reason for a deferral (`waiting`); cleared when it leaves `waiting`. */
   waiting_reason: string | null;
+  /** YYYY-MM-DD to check back on a `waiting` WP. */
+  waiting_until?: string | null;
+  /** Review: who checks (person id), what to check (Markdown), and one command line to copy (internal: never for viewers). */
+  reviewer_person_id?: string | null;
+  review_check_md?: string | null;
+  review_command?: string | null;
   /** Deliverable (short text) and acceptance criteria (Markdown), spec F2. */
   deliverable?: string | null;
   acceptance_criteria_md?: string | null;

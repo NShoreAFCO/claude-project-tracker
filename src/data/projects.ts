@@ -502,7 +502,7 @@ export async function getProjectDetail(db: D1Database, id: string, by?: Caller) 
     project: omitInternal(await toProjectOut(db, project, wpRows), by),
     progress: computeProjectProgress(project, wpRows),
     workpackages: buildWpTree(
-      (await withPersonOuts(db, project, wpRows)).map((w) => ({
+      (await withPersonOuts(db, project, wpRows, by)).map((w) => ({
         ...w,
         ...baselineFields(items, "workpackage", w.id, w.end_date),
         critical: critical.has(w.id),

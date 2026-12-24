@@ -1,11 +1,12 @@
 import type { Caller, PersonOut, PersonRefOut, ProjectRow, WorkpackageRow, WpOwnerWarning } from "../types";
-import { ConflictError, LIVE, NotFoundError, ValidationError, diffFields, eventStmt, eventStmtIfChanged, now, slugify } from "./util";
+import { ConflictError, LIVE, NotFoundError, ValidationError, diffFields, eventStmt, eventStmtIfChanged, now, slugify, type Diff } from "./util";
 import { activitySet, isSystem, projectActivityStmt, touchProject } from "./activity";
 import { dependsOnInput, issuesOf, recomputeScheduleStmts, scheduleBatch, storeSchedule, snapWp, type ScheduleIssue } from "./schedule";
 import { WP_CATEGORIES, checkCategory, checkHuman } from "./categories";
 import { reachStmts } from "./milestones";
 import { gateGuardStmt, gateGuardedBatch, gateLockedError, gatesEnforced, lockingGates, startGuard, startedReopens } from "./gates";
-import { isStoredText, ownerWarning, personOuts, personRefInput, personRefOut, resolvePersonRef } from "./persons";
+import { omitInternal } from "./internal";
+import { isStoredText,ownerWarning, personOuts, personRefInput, personRefOut, resolvePersonRef } from "./persons";
 import {
   CLOSED_PROJECT_STATUSES,
   VERIFICATIONS,
@@ -67,17 +68,31 @@ export const WP_FIELDS = [
   "acceptance_criteria_md",
   "verification",
   "verified_at",
+  "waiting_until",
+  "review_check_md",
+  "review_command",
 ] as const;
 type WpField = (typeof WP_FIELDS)[number];
-/** Columns written by create/update and diffed into events (WP fields plus the owner and verifier columns). */
-export const WRITE_COLS = [...WP_FIELDS, "owner_person_id", "owner_text", "verified_by"] as const;
+/** Columns written by create/update and diffed into events (WP fields plus the owner, verifier and reviewer columns). */
+export const WRITE_COLS = [...WP_FIELDS, "owner_person_id", "owner_text", "verified_by", "reviewer_person_id"] as const;
 
 /**
- * Client shape of a work package: owner as chip or text, effective owner (WP owner, else project owner),
+ * Diff of a work package's written columns, as its event stores it: `review_command` shows only that it changed
+ * ("[changed]", null where empty), never the value. The keys name the changed columns; take their values from the row.
+ */
+export function wpDiff(before: Record<string, unknown> | null, after: Record<string, unknown>): Diff {
+  const diff = diffFields(before, after, WRITE_COLS);
+  if (diff.review_command) diff.review_command = diff.review_command.map((v) => (v === null ? null : "[changed]")) as [unknown, unknown];
+  return diff;
+}
+
+/**
+ * Client shape of a work package: owner as chip or text, effective owner (WP owner, else project owner), reviewer,
  * stakeholders, and `blocked_by` classified as a wp:/ms:/ext: reference or free text.
  */
 export type WpOut = WorkpackageRow & {
   owner: PersonRefOut;
+  reviewer: PersonOut | null;
   effective_owner: PersonRefOut;
   priority_stakeholders: PersonOut[];
   blocked_ref: BlockedRef | null;
@@ -91,6 +106,13 @@ export const ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 const DELIVERABLE_MAX = 500;
+const REVIEW_CHECK_MAX = 4000;
+const REVIEW_COMMAND_MAX = 500;
+/**
+ * Refused in review_command, so that what is shown is what is pasted: control characters (line breaks and tabs too),
+ * line and paragraph separators, and invisible format characters (bidirectional controls, zero-width characters).
+ */
+const HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,11}$/;
 
 /** Calendar day, validated: YYYY-MM-DD naming a real date. */
@@ -209,38 +231,43 @@ async function stakeholderIds(db: D1Database, wpIds: string[]): Promise<Map<stri
   return out;
 }
 
-/** Adds owner, effective_owner and priority_stakeholders to work packages of one project (computed on read). */
+/**
+ * Adds owner, effective_owner, reviewer and priority_stakeholders to work packages of one project (computed on read).
+ * `by` = the reader: viewers get the rows without the internal fields; no caller = an internal read.
+ */
 export async function withPersonOuts(
   db: D1Database,
   project: Pick<ProjectRow, "owner_person_id" | "owner_text">,
   wps: WorkpackageRow[],
+  by?: Caller,
 ): Promise<WpOut[]> {
   const stake = await stakeholderIds(
     db,
     wps.map((w) => w.id),
   );
-  const people = await personOuts(db, [project.owner_person_id, ...wps.map((w) => w.owner_person_id), ...[...stake.values()].flat()]);
+  const people = await personOuts(db, [project.owner_person_id, ...wps.flatMap((w) => [w.owner_person_id, w.reviewer_person_id]), ...[...stake.values()].flat()]);
   const projectOwner = personRefOut(project.owner_person_id, project.owner_text, people);
   return wps.map((w) => {
     const owner = personRefOut(w.owner_person_id, w.owner_text, people);
     return {
-      ...w,
+      ...omitInternal(w, by),
       owner,
       effective_owner: owner ?? projectOwner,
+      reviewer: (w.reviewer_person_id && people.get(w.reviewer_person_id)) || null,
       priority_stakeholders: (stake.get(w.id) ?? []).map((id) => people.get(id)).filter((p): p is PersonOut => !!p),
       blocked_ref: parseBlockedBy(w.blocked_by),
     };
   });
 }
 
-/** Work packages of a project in client shape. */
-export async function listWorkpackagesOut(db: D1Database, projectId: string): Promise<WpOut[]> {
+/** Work packages of a project in client shape; `by` = the reader (see withPersonOuts). */
+export async function listWorkpackagesOut(db: D1Database, projectId: string, by?: Caller): Promise<WpOut[]> {
   const project = await db
     .prepare(`SELECT owner_person_id, owner_text FROM project WHERE id = ? AND ${LIVE()}`)
     .bind(projectId)
     .first<Pick<ProjectRow, "owner_person_id" | "owner_text">>();
   if (!project) throw new NotFoundError(`project ${projectId} not found`);
-  return withPersonOuts(db, project, await listWorkpackages(db, projectId));
+  return withPersonOuts(db, project, await listWorkpackages(db, projectId), by);
 }
 
 async function getWpOut(db: D1Database, project: Pick<ProjectRow, "owner_person_id" | "owner_text">, id: string): Promise<WpOut> {
@@ -248,6 +275,19 @@ async function getWpOut(db: D1Database, project: Pick<ProjectRow, "owner_person_
   if (!w) throw new NotFoundError(`workpackage ${id} not found`);
   return (await withPersonOuts(db, project, [w]))[0];
 }
+
+/** `reviewer` input, checked: undefined keeps the stored one, null (or "") clears it, else the trimmed reference. */
+export function reviewerRef(v: unknown): string | null | undefined {
+  if (v === undefined) return undefined;
+  if (v !== null && typeof v !== "string") throw new ValidationError("reviewer must be a person id, an email or a name");
+  const s = v?.trim() || null;
+  if (s && s.length > 200) throw new ValidationError("reviewer is longer than 200 characters");
+  return s;
+}
+
+/** A reviewer is always a person: a reference that fits nobody, or several people, is refused. */
+export const reviewerError = (ref: string): ValidationError =>
+  new ValidationError(`reviewer: "${ref}" does not match exactly one person; give a person id, an email or the full name`);
 
 /**
  * priority_stakeholders input: an array of person refs (id, email, exact name); null or [] clears.
@@ -342,6 +382,26 @@ function normalise(input: Record<string, unknown>): Partial<Record<WpField, unkn
         if (typeof v === "string" && v.length > DELIVERABLE_MAX)
           throw new ValidationError(`deliverable must be at most ${DELIVERABLE_MAX} characters (put details in acceptance_criteria_md)`);
         break;
+      case "review_check_md":
+        if (v !== null && typeof v !== "string") throw new ValidationError("review_check_md must be a string");
+        if (typeof v === "string" && !v.trim()) v = null;
+        if (typeof v === "string" && v.length > REVIEW_CHECK_MAX)
+          throw new ValidationError(`review_check_md must be at most ${REVIEW_CHECK_MAX} characters`);
+        break;
+      case "review_command":
+        if (v !== null && typeof v !== "string") throw new ValidationError("review_command must be a string");
+        if (typeof v === "string") v = v.trim() || null;
+        if (typeof v === "string" && v.length > REVIEW_COMMAND_MAX)
+          throw new ValidationError(`review_command must be at most ${REVIEW_COMMAND_MAX} characters`);
+        if (typeof v === "string" && HIDDEN_CHARS.test(v))
+          throw new ValidationError("review_command must be one line without control or invisible characters");
+        break;
+      case "waiting_until":
+        if (v === "") v = null;
+        if (v !== null && (typeof v !== "string" || !isDay(v))) throw new ValidationError("waiting_until must be YYYY-MM-DD");
+        // Its rule (only while waiting, today or later) does not exist yet, so no date is stored.
+        if (v !== null) throw new ValidationError("waiting_until cannot be set yet");
+        break;
       case "start_date":
       case "end_date":
       case "blocked_since":
@@ -399,7 +459,7 @@ function planStatusWrite(
   needsOpenProject: boolean,
 ): { stmts: D1PreparedStatement[]; after: WorkpackageRow } {
   const next = { ...row, ...fields } as unknown as Record<string, unknown>;
-  const diff = diffFields(row as unknown as Record<string, unknown>, next, WRITE_COLS);
+  const diff = wpDiff(row as unknown as Record<string, unknown>, next);
   const changed = Object.keys(diff);
   const act = activitySet(by, ts, true);
   const projectGuard = needsOpenProject ? `project_id = CASE WHEN ${PROJECT_OPEN_SQL} THEN project_id ELSE NULL END, ` : "";
@@ -512,6 +572,11 @@ export async function upsertWorkpackage(
     fields.owner_person_id = owner.person_id;
     fields.owner_text = owner.text;
   }
+  const reviewer = reviewerRef(input.reviewer);
+  if (reviewer !== undefined) {
+    fields.reviewer_person_id = reviewer === null ? null : (await resolvePersonRef(db, reviewer)).person_id;
+    if (reviewer !== null && !fields.reviewer_person_id) throw reviewerError(reviewer);
+  }
   const stakeholders = await stakeholderInput(db, input.priority_stakeholders);
   // F2: verified_by is a person (agents: only their own); the rule itself runs after applyWpRules.
   const verifier = await verifierInput(db, input.verified_by, by);
@@ -556,7 +621,7 @@ export async function upsertWorkpackage(
       throw projectClosedError(projectId, project.status);
     if ("parent_id" in fields) await checkParent(db, projectId, existing.id, fields.parent_id);
     const next = { ...existing, ...fields } as Record<string, unknown>;
-    const diff = diffFields(existing as unknown as Record<string, unknown>, next, WRITE_COLS);
+    const diff = wpDiff(existing as unknown as Record<string, unknown>, next);
     const changed = Object.keys(diff);
     let stakeStmts: D1PreparedStatement[] = [];
     if (stakeholders) {
@@ -712,6 +777,10 @@ export async function upsertWorkpackage(
     verification: "none",
     verified_by: null,
     verified_at: null,
+    waiting_until: null,
+    reviewer_person_id: null,
+    review_check_md: null,
+    review_command: null,
     ...(fields as Partial<WorkpackageRow>),
     version: 1,
     created_at: ts,
@@ -749,7 +818,7 @@ export async function upsertWorkpackage(
           action: "create",
           summary: title,
           diff: {
-            ...diffFields(null, row as unknown as Record<string, unknown>, WRITE_COLS),
+            ...wpDiff(null, row as unknown as Record<string, unknown>),
             ...(stakeholders?.length ? { priority_stakeholders: [null, stakeholders] } : {}),
           },
         }),

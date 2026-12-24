@@ -28,7 +28,7 @@ import {
   type Diff,
 } from "./util";
 import { activitySet, isSystem, projectActivityStmt } from "./activity";
-import { ID_RE, PROJECT_OPEN_SQL, WRITE_COLS, applyActualDates, normaliseWp, planDrop, planParentSwitch, planReopen, stakeholderStmts } from "./workpackages";
+import { ID_RE, PROJECT_OPEN_SQL, WRITE_COLS, applyActualDates, normaliseWp, planDrop, planParentSwitch, planReopen, reviewerError, reviewerRef, stakeholderStmts, wpDiff } from "./workpackages";
 import { MS_FIELDS, idList, normaliseMs, reachStmts } from "./milestones";
 import {
   OPENING_DECISIONS,
@@ -291,7 +291,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
   // ---- Phase A, step 2: person refs, one query (resolvePersonRef's precedence, evaluated in SQL per value).
   const personVals = new Set<string>();
   for (const op of ops) {
-    for (const v of [op.owner, op.verified_by, ...(Array.isArray(op.priority_stakeholders) ? op.priority_stakeholders : [])])
+    for (const v of [op.owner, op.verified_by, op.reviewer, ...(Array.isArray(op.priority_stakeholders) ? op.priority_stakeholders : [])])
       if (typeof v === "string" && v.trim()) personVals.add(v.trim());
   }
   const people = new Map<string, string | null>();
@@ -612,6 +612,11 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
       fields.owner_person_id = owner.person_id;
       fields.owner_text = owner.text;
     }
+    const reviewer = reviewerRef(input.reviewer);
+    if (reviewer !== undefined) {
+      fields.reviewer_person_id = reviewer === null ? null : resolvePerson(reviewer).person_id;
+      if (reviewer !== null && !fields.reviewer_person_id) throw reviewerError(reviewer);
+    }
     let stakeholders: string[] | undefined;
     if (input.priority_stakeholders !== undefined) {
       const v = input.priority_stakeholders;
@@ -690,7 +695,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
         throw projectClosedError(projectId, project!.status);
       if ("parent_id" in fields) checkParent(existing.id, fields.parent_id);
       const next = { ...existing, ...fields } as Obj;
-      const diff: Diff = diffFields(existing as unknown as Obj, next, WRITE_COLS);
+      const diff: Diff = wpDiff(existing as unknown as Obj, next);
       const changed = Object.keys(diff);
       let stakeStmts: D1PreparedStatement[] = [];
       if (stakeholders && JSON.stringify(existing.stake) !== JSON.stringify(stakeholders)) {
@@ -770,7 +775,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
       effort_planned_pd: null, effort_actual_pd: null, start_date: null, end_date: null, actual_start: null, actual_end: null, code: null,
       depends_on: null, sort: 0, category: null, human: null, owner_person_id: null, owner_text: null, drop_reason: null,
       blocked_since: null, waiting_reason: null, deliverable: null, acceptance_criteria_md: null, verification: "none", verified_by: null,
-      verified_at: null,
+      verified_at: null, waiting_until: null, reviewer_person_id: null, review_check_md: null, review_command: null,
       ...(fields as Partial<WorkpackageRow>),
       version: 1, created_at: ts, updated_at: ts,
       last_progress_at: isSystem(by) ? null : ts, last_changed_at: isSystem(by) ? null : ts,
@@ -791,7 +796,7 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
         action: "create",
         summary: title,
         diff: {
-          ...diffFields(null, row as unknown as Obj, WRITE_COLS),
+          ...wpDiff(null, row as unknown as Obj),
           ...(stakeholders?.length ? { priority_stakeholders: [null, stakeholders] } : {}),
         },
       }),
