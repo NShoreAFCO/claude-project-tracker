@@ -139,6 +139,15 @@ describe("task panel in the project dialog", () => {
   /** Lets the dialog's result reach the caller. */
   const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+  it("a tree row without documents has no document badge; the project badge stays at 0", async () => {
+    api.project.mockImplementation(async () => ({ ...detail(), context_index: detail().context_index.slice(0, 1) }));
+    await open();
+    const badges = (el: FEl) => el.querySelectorAll("button.badge").map((b) => b.textContent);
+    expect(badges(row("a")).filter((s) => /doc/i.test(s))).toHaveLength(1);
+    expect(badges(row("b")).filter((s) => /doc/i.test(s))).toHaveLength(0);
+    expect(badges(doc.body).filter((s) => /^0 .*doc/i.test(s))).toHaveLength(1);
+  });
+
   it("the name is a button that toggles its panel; the folded description line is gone", async () => {
     await open();
     const btn = name("a");

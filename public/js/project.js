@@ -497,8 +497,11 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
     return detail.context_index.filter((d) => d.owner_kind === kind && d.owner_id === ownerId).length;
   }
 
+  // a tree row without documents carries no badge; project and branch badges are the way in
   const ctxBadge = (kind, ownerId) =>
-    h(
+    kind === "workpackage" && !ctxCount(kind, ownerId)
+      ? null
+      : h(
       "button.badge",
       {
         type: "button",
@@ -1003,7 +1006,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
 
     return h(
       "div",
-      progressBar(d.progress),
+      progressBar(d.progress, undefined, { plan: d.progress_plan, basis: p.progress_basis }),
       h(
         "div.meta",
         basisLabel(p.progress_basis),

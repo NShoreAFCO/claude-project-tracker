@@ -10,11 +10,10 @@ export function basisText(basis) {
   return t("basisDerived", { done: basis.done, total: basis.total, pct: fmtPct(basis.weighted_percent) });
 }
 
-/** Visible "Derived"/"Manual" label with the basis as tooltip. */
+/** Visible "Manual" label with the reason; derived progress names its counts in the progress bar tooltip. */
 export function basisLabel(basis) {
-  if (!basis) return null;
-  const mode = basis.mode === "manual" ? "manual" : "derived";
-  return h(`span.basis.basis-${mode}`, { title: basisText(basis) }, t(`basisLabel.${mode}`), " ", h("span.basis-text", basisText(basis)));
+  if (basis?.mode !== "manual") return null;
+  return h("span.basis.basis-manual", { title: basisText(basis) }, t("basisLabel.manual"), " ", h("span.basis-text", basisText(basis)));
 }
 
 /** Risk chip coloured by the highest open score; null without open risks. */

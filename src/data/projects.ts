@@ -10,7 +10,7 @@ import type {
   WorkpackageRow,
   WriteWarning,
 } from "../types";
-import { buildWpTree, computeProjectProgress, leafCounts, progressBasis, type ProgressBasis, type WpCounts } from "./progress";
+import { buildWpTree, computeProjectProgress, leafCounts, progressBasis, progressPlan, type ProgressBasis, type WpCounts } from "./progress";
 import { QUALIFIES, listMilestones, lockedWpIds } from "./milestones";
 import { PROJECT_CATEGORIES, checkCategory } from "./categories";
 import { personOuts, personRefInput, personRefOut, refInitials } from "./persons";
@@ -387,6 +387,7 @@ export async function listProjects(
         status: p.status,
         origin: p.origin,
         progress: computeProjectProgress(p, list),
+        progress_plan: progressPlan(list, now().slice(0, 10), p.progress_mode),
         start_date: p.start_date,
         target_date: p.target_date,
         tags: parseJsonArray(p.tags),
