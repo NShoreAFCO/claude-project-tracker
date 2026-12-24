@@ -1,6 +1,6 @@
 // "New date" for one work package: a preview of what moves with it, or "I'm waiting for someone" instead.
 import { api } from "./api.js";
-import { clear, errorText, h, openModal, saveWithConflict } from "./dom.js";
+import { clear, errorText, h, openModal, saveWithConflict, toast } from "./dom.js";
 import { fmtDate, t } from "./i18n.js";
 
 const label = (x) => (x.code ? `${x.code} ${x.title}` : x.title);
@@ -38,11 +38,16 @@ export function rescheduleDialog(projectId, wp) {
     let preview = null; // the answer for the date in the field
     let latest = 0; // number of the newest preview request
     let busy = false;
+    let closed = false;
     let version = wp.version;
-    const m = openModal({ title: t("resched.title", { name: label(wp) }), onClose: () => resolve(result) });
+    const m = openModal({ title: t("resched.title", { name: label(wp) }), onClose: () => ((closed = true), resolve(result)) });
     const done = (value) => {
       result = value;
       m.close();
+    };
+    const saved = () => {
+      done({ saved: true });
+      toast(t("saved")); // after close: the toast must not sit in the dialog that goes away
     };
 
     const dateId = `rs-date-${wp.id}`;
@@ -72,8 +77,8 @@ export function rescheduleDialog(projectId, wp) {
 
     const swap = h("button.linkbtn", { type: "button", on: { click: () => setWaiting(!waiting) } }, t("resched.waitingLink"));
     const cancel = h("button.btn.ghost", { type: "button", on: { click: () => m.close() } }, t("cancel"));
-    const only = h("button.btn.secondary", { type: "button", on: { click: () => write(false) } }, t("resched.onlyThis"));
-    const main = h("button.btn", { type: "button", on: { click: () => (waiting ? saveWaiting() : write(true)) } }, t("resched.save"));
+    const only = h("button.btn.secondary", { type: "button", on: { click: () => write(false, only) } }, t("resched.onlyThis"));
+    const main = h("button.btn", { type: "button", on: { click: () => (waiting ? saveWaiting() : write(true, main)) } }, t("resched.save"));
     m.body.append(dateBox, waitBox, err, h("p", swap));
     m.foot.append(cancel, only, main);
 
@@ -93,6 +98,15 @@ export function rescheduleDialog(projectId, wp) {
       showError("");
       sync();
       (on ? reason : date).focus();
+    }
+
+    /** The pressed button lost the focus while it was disabled; give it back after a save that left the dialog open. */
+    function refocus(pressed) {
+      if (closed || result) return;
+      const at = document.activeElement;
+      if (at && at !== pressed && at !== m.dialog && m.dialog.contains(at)) return;
+      const usable = !pressed.hidden && !pressed.disabled;
+      (usable ? pressed : waiting ? reason : date).focus();
     }
 
     /** Preview for the date in the field; an answer to an earlier request is dropped. `why` stays visible. */
@@ -117,13 +131,13 @@ export function rescheduleDialog(projectId, wp) {
       sync();
     }
 
-    async function write(cascade) {
+    async function write(cascade, pressed) {
       if (!preview || busy) return;
       busy = true;
       sync();
       try {
         await api.rescheduleWp(wp.id, { end_date: preview.end, cascade, dry_run: false, versions: preview.versions });
-        done({ saved: true });
+        saved();
       } catch (e) {
         // no code: the rows of the preview changed; SCHEDULE_CONFLICT: the schedule did
         if (e?.isConflict && (!e.code || e.code === "SCHEDULE_CONFLICT")) await load(t("resched.changed"));
@@ -131,6 +145,7 @@ export function rescheduleDialog(projectId, wp) {
       } finally {
         busy = false;
         sync();
+        refocus(pressed);
       }
     }
 
@@ -156,14 +171,15 @@ export function rescheduleDialog(projectId, wp) {
       sync();
       try {
         const body = { project_id: projectId, status: "waiting", waiting_reason: why, waiting_until: until.value };
-        const saved = await saveWithConflict((v) => api.updateWp(wp.id, body, v), version);
-        if (saved?.reload) done({ reload: true });
-        else if (!saved?.cancelled) done({ saved: true });
+        const answer = await saveWithConflict((v) => api.updateWp(wp.id, body, v), version);
+        if (answer?.reload) done({ reload: true });
+        else if (!answer?.cancelled) saved();
       } catch (e) {
         showError(errorText(e));
       } finally {
         busy = false;
         sync();
+        refocus(main);
       }
     }
 
