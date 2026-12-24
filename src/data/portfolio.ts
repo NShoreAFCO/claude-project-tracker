@@ -195,6 +195,7 @@ export type PortfolioWp = {
   progress: number;
   start_date: string | null;
   end_date: string | null;
+  waiting_until: string | null;
   effective_owner: PersonRefOut | null;
 };
 
@@ -208,6 +209,7 @@ type PortfolioWpRow = {
   progress: number;
   start_date: string | null;
   end_date: string | null;
+  waiting_until: string | null;
   owner_person_id: string | null;
   owner_text: string | null;
   project_owner_person_id: string | null;
@@ -269,6 +271,7 @@ async function toPortfolioWps(db: D1Database, allRows: PortfolioWpRow[]): Promis
     progress: eff.progress.get(row.id) ?? row.progress,
     start_date: row.start_date,
     end_date: row.end_date,
+    waiting_until: row.waiting_until,
     effective_owner:
       personRefOut(row.owner_person_id, row.owner_text, people) ??
       personRefOut(row.project_owner_person_id, row.project_owner_text, people),
@@ -301,6 +304,7 @@ export async function upcomingWorkpackages(db: D1Database, opts: { project_id?: 
         w.progress,
         w.start_date,
         w.end_date,
+        w.waiting_until,
         w.owner_person_id,
         w.owner_text,
         p.owner_person_id AS project_owner_person_id,
@@ -401,6 +405,7 @@ export async function mineWorkpackages(
         w.progress,
         w.start_date,
         w.end_date,
+        w.waiting_until,
         w.owner_person_id,
         w.owner_text,
         p.owner_person_id AS project_owner_person_id,
@@ -432,6 +437,8 @@ export type MyWorkpackage = {
   title: string;
   status: string;
   end_date: string | null;
+  /** Only when set (status waiting). */
+  waiting_until?: string;
   human: boolean;
   verification: string;
   locked: boolean;
@@ -455,7 +462,7 @@ export async function myOpenLeaves(
   const { results } = await db
     .prepare(
       `
-      SELECT w.id, w.project_id, p.title AS project_title, w.code, w.title, w.status, w.end_date, w.verification,
+      SELECT w.id, w.project_id, p.title AS project_title, w.code, w.title, w.status, w.end_date, w.waiting_until, w.verification,
         w.human, w.category, w.parent_id, ${gateLockedSql("w")} AS locked
       FROM workpackage w
       JOIN project p ON p.id = w.project_id
@@ -480,6 +487,7 @@ export async function myOpenLeaves(
     title: r.title,
     status: r.status,
     end_date: r.end_date,
+    ...(r.waiting_until ? { waiting_until: r.waiting_until } : {}),
     human: human.has(r.id),
     verification: r.verification,
     locked: r.locked === 1,
@@ -506,7 +514,7 @@ export async function openWorkpackages(
     .prepare(
       `
       SELECT w.id, w.project_id, p.title AS project_title, w.code, w.title, w.status, w.progress, w.start_date, w.end_date,
-        w.owner_person_id, w.owner_text, p.owner_person_id AS project_owner_person_id, p.owner_text AS project_owner_text,
+        w.waiting_until, w.owner_person_id, w.owner_text, p.owner_person_id AS project_owner_person_id, p.owner_text AS project_owner_text,
         w.human, w.category, w.parent_id
       FROM workpackage w
       JOIN project p ON p.id = w.project_id

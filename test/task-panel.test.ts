@@ -15,6 +15,8 @@ vi.mock("../public/js/forms.js", async (orig) => ({ ...(await orig<object>()), .
 import { panelPlacement } from "../public/js/task-panel.js";
 // @ts-expect-error plain browser module without types
 import { openProject } from "../public/js/project.js";
+// @ts-expect-error plain browser module without types
+import { fmtDate } from "../public/js/i18n.js";
 
 const wp = (id: string, code: string, title: string, extra: Record<string, unknown> = {}, children: any[] = []) => ({
   id,
@@ -160,6 +162,25 @@ describe("task panel in the project dialog", () => {
     dispatch(doc, btn, "click");
     expect(btn.getAttribute("aria-expanded")).toBe("false");
     expect(isOpen("a")).toBe(false);
+  });
+
+  it("a waiting row names reason and check-back date and has no overdue chip before that day", async () => {
+    const waiting = (id: string, extra: Record<string, unknown>) => wp(id, id, `Row ${id}`, { status: "waiting", end_date: "2026-01-05", ...extra });
+    api.project.mockImplementation(async () => ({
+      ...detail(),
+      workpackages: [
+        waiting("both", { waiting_reason: "the vendor", waiting_until: "2099-02-01" }),
+        waiting("date", { waiting_until: "2099-02-01" }),
+        waiting("reason", { waiting_reason: "the vendor" }),
+      ],
+    }));
+    await open();
+    const line = (id: string) => row(id).querySelectorAll("div.blocked").map((e: FEl) => e.textContent);
+    const date = fmtDate("2099-02-01");
+    expect(line("both")).toEqual([`Waiting on the vendor until ${date}`]);
+    expect(line("date")).toEqual([`Waiting until ${date}`]);
+    expect(line("reason")).toEqual(["Reason for waiting: the vendor"]);
+    expect(["both", "date", "reason"].map((id) => row(id).querySelectorAll(".chip.late").length)).toEqual([0, 0, 1]);
   });
 
   it("marks only rows with a description, with a text alternative", async () => {

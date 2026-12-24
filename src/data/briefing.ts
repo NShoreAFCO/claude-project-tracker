@@ -21,16 +21,19 @@ type Row = {
   overdue: boolean;
   blocked_by?: unknown;
   waiting_reason?: string | null;
+  waiting_until?: string | null;
   gate_locked?: string | null;
 };
 
-const rowLine = (r: Row): string => {
+/** One work package as a line of the briefing. */
+export const rowLine = (r: Row): string => {
   const parts = [`${r.code ?? "-"} ${r.title}`, `${r.status} ${r.progress ?? 0}%`];
   if (r.owner) parts.push(r.owner);
   if (r.end_date) parts.push(`${r.overdue ? "OVERDUE " : "ends "}${r.end_date}`);
   const blocker = Array.isArray(r.blocked_by) ? r.blocked_by.join(",") : typeof r.blocked_by === "string" ? r.blocked_by.trim() : "";
   if (blocker) parts.push(`blocked by ${blocker}`);
   if (r.waiting_reason) parts.push(`waiting: ${r.waiting_reason}`);
+  if (r.waiting_until) parts.push(`until ${r.waiting_until}`);
   if (r.gate_locked) parts.push("gate-locked");
   return `- ${parts.join(" | ")}`;
 };

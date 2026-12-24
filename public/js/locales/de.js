@@ -284,6 +284,8 @@ export default {
   fDecisionMaker: "Entscheider/in",
   fStakeholders: "Wichtige Stakeholder",
   fWaitingReason: "Grund für das Warten",
+  waitingOnUntil: "Wartet auf {reason} bis {date}",
+  waitingUntil: "Wartet bis {date}",
   fDropReason: "Grund für das Verwerfen",
   role: { owner: "Verantwortliche/r", sponsor: "Auftraggeber/in", decision_maker: "Entscheider/in" },
   filterOwner: "Verantwortliche/r",

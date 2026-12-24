@@ -22,7 +22,7 @@ const addDays = (ymd, days) => {
 
 /**
  * Pure: splits work packages into sections. A WP goes into the FIRST of overdue, due14, blocked that fits.
- * overdue: end_date before today. due14: end_date from today to today + 14 days (both included).
+ * overdue: end_date before today, unless waiting with a check-back date still to come (then blocked). due14: end_date from today to today + 14 days (both included).
  * blocked: status "waiting" or "blocked". Rows with status "done" or "dropped" are left out. Others are left out too.
  * @param {Array<object>} wps rows of GET /api/workpackages/mine
  * @param {string} today "YYYY-MM-DD" (UTC)
@@ -37,12 +37,13 @@ export function splitWork(wps, today, taken = new Set()) {
     blocked: [],
   };
   const lastDueDate = addDays(today, 14);
+  const now = new Date(`${today}T00:00:00Z`);
 
   for (const wp of wps ?? []) {
     if (wp.status === "done" || wp.status === "dropped" || taken.has(wp.id)) continue;
 
     const endDate = typeof wp.end_date === "string" ? wp.end_date.slice(0, 10) : null;
-    if (endDate && endDate < today) {
+    if (lateness(endDate, wp.status, now, { until: wp.waiting_until }).late) {
       result.overdue.push(wp);
     } else if (endDate && endDate >= today && endDate <= lastDueDate) {
       result.due14.push(wp);
@@ -103,7 +104,7 @@ const workPackageRow = (wp) =>
       h("span.mw-project", wp.project_title),
       statusChip(wp.status),
       h("span.mw-date", fmtDate(wp.end_date)),
-      lateChip(lateness(wp.end_date, wp.status)),
+      lateChip(lateness(wp.end_date, wp.status, undefined, { until: wp.waiting_until })),
     ),
   );
 
@@ -118,7 +119,7 @@ const readyRow = (wp) =>
       h("span.mw-title", wp.title),
       h("span.mw-project", wp.project_title),
       h("span.mw-date", fmtDate(wp.end_date)),
-      lateChip(lateness(wp.end_date, wp.status)),
+      lateChip(lateness(wp.end_date, wp.status, undefined, { until: wp.waiting_until })),
       wp.verification === "sign_off" ? h("span.badge.mw-signoff", t("mw.signOff")) : null,
     ),
     h(

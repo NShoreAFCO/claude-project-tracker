@@ -141,12 +141,11 @@ describe.each(PATHS)("input checks: %s", (_name, write) => {
     expect((await write(p.id, { id: w.id, review_command: "" })).review_command).toBeNull();
   });
 
-  it("waiting_until: only null for now, a wrong day is named as such", async () => {
+  it("waiting_until: null is accepted, a wrong day is named as such", async () => {
     const p = await proj();
     const w = await write(p.id, { title: "c", waiting_until: null });
     expect(w.waiting_until).toBeNull();
     for (const bad of ["2027-02-30", "soon", 5]) await expect(write(p.id, { id: w.id, waiting_until: bad })).rejects.toThrow(/YYYY-MM-DD/);
-    await expect(write(p.id, { id: w.id, waiting_until: "2027-02-28" })).rejects.toMatchObject({ status: 400 });
   });
 
   it("reviewer: id, email or full name; no initials, unknown or ambiguous is refused", async () => {

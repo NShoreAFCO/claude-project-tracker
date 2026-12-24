@@ -110,6 +110,18 @@ describe("MCP list_my_workpackages", () => {
     expect(rows[1]).not.toHaveProperty("end_date");
   });
 
+  it("keeps paused work in the list, with its check-back date", async () => {
+    const p = await project("Mine paused");
+    await wp(p, "paused", { status: "waiting", end_date: "2026-01-05", waiting_until: "2099-01-01" });
+    await wp(p, "waiting without a date", { status: "waiting" });
+    const rows = await mine(p);
+    expect(rows.map((w) => [w.title, w.waiting_until])).toEqual([
+      ["paused", "2099-01-01"],
+      ["waiting without a date", undefined],
+    ]);
+    expect(rows[1]).not.toHaveProperty("waiting_until");
+  });
+
   it("leaves out work in an abandoned or done project", async () => {
     for (const status of ["abandoned", "done"]) {
       const p = await project(`Mine ${status}`);

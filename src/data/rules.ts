@@ -160,13 +160,14 @@ export async function checkBlockedRef(db: D1Database, v: unknown): Promise<void>
     throw new ValidationError(`blocked_by: ${table} ${ref.ref} not found (use ext:<text> for external blockers)`);
 }
 
-type WpRuleState = Pick<WorkpackageRow, "status" | "progress" | "drop_reason" | "blocked_since" | "waiting_reason">;
+type WpRuleState = Pick<WorkpackageRow, "status" | "progress" | "drop_reason" | "blocked_since" | "waiting_reason" | "waiting_until">;
 
 /**
  * Apply the WP status rules to a write (mutates `fields`). `before` is the stored row, null on create.
  * - Auto-start: a `todo` WP whose progress rises above 0 becomes `doing`, unless the write sets a status.
  * - `blocked_since` defaults to today when the WP becomes `blocked`; cleared when it is not blocked.
- * - `waiting_reason` is cleared when the WP is not `waiting`.
+ * - `waiting_reason` and `waiting_until` are cleared when the WP is not `waiting`.
+ * - `waiting_until` is refused without status `waiting`; a new value is today or later, the stored one may be past.
  * - `dropped` needs a `drop_reason` (given in the write or already stored).
  */
 export function applyWpRules(before: WpRuleState | null, fields: Record<string, unknown>, today = todayUtc()): void {
@@ -184,7 +185,13 @@ export function applyWpRules(before: WpRuleState | null, fields: Record<string, 
   if (next === "blocked") {
     if ((prev !== "blocked" || !before) && fields.blocked_since == null) fields.blocked_since = today;
   } else fields.blocked_since = null;
-  if (next !== "waiting") fields.waiting_reason = null;
+  const until = fields.waiting_until;
+  if (next !== "waiting") {
+    if (until != null) throw new ValidationError("waiting_until needs status waiting");
+    fields.waiting_reason = null;
+    fields.waiting_until = null;
+  } else if (typeof until === "string" && until !== before?.waiting_until && until < today)
+    throw new ValidationError("waiting_until must be today or later (UTC)");
   if (next === "dropped" && (prev !== "dropped" || !before || "drop_reason" in fields)) {
     const reason = "drop_reason" in fields ? fields.drop_reason : before?.drop_reason;
     if (!filled(reason))

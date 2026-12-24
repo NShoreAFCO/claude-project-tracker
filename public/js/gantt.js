@@ -650,7 +650,7 @@ function chart(rows, visibleByWp, allWps, { titleOf, issueKeys, placed, toggleGr
     const range = r.actualOnly
       ? `${fmtDate(w.actual_start || w.actual_end)} – ${w.actual_end ? fmtDate(w.actual_end) : t("ganttOngoing")}`
       : `${fmtDate(r.start_date)} – ${fmtDate(r.end_date)}`;
-    const late = lateness(w.end_date, w.status);
+    const late = lateness(w.end_date, w.status, undefined, { until: w.waiting_until });
     const lateText = late.late ? ` · ${t("lateChipTitle", { date: late.date, n: late.days })}` : "";
     const title = () =>
       s("title", {}, barTooltip(`${w.code ? `${w.code} ${w.title}` : w.title}: ${range} · ${fmtPct(pct)}${lateText}`, w, titleOf));

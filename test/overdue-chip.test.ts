@@ -16,6 +16,10 @@ import { lateness } from "../public/js/lateness.js";
 // @ts-expect-error plain browser module without types
 import { slimMilestoneRow } from "../public/js/wp-tree.js";
 // @ts-expect-error plain browser module without types
+import { myWorkSections } from "../public/js/my-work.js";
+// @ts-expect-error plain browser module without types
+import { viewResults } from "../public/js/mydash.js";
+// @ts-expect-error plain browser module without types
 import { renderGantt } from "../public/js/gantt.js";
 
 const NOW = "2026-05-08T10:00:00Z";
@@ -100,6 +104,44 @@ describe("overdue chip", () => {
     expect(chipText(byTitle("WP done"))).toBeNull();
     expect(byTitle("WP done").classes.has("overdue")).toBe(false);
     expect(chipText(byTitle("WP future"))).toBeNull();
+  });
+
+  it("paused work has no chip and no late bar in deadlines, my work, saved views and Gantt", async () => {
+    const row = (id: string, waiting_until: string) => ({
+      id,
+      code: id,
+      project_id: "a",
+      project_title: "Project a",
+      title: `WP ${id}`,
+      status: "waiting",
+      start_date: "2026-04-01",
+      end_date: "2026-05-01",
+      waiting_until,
+      progress: 10,
+      effective_owner: null,
+      children: [],
+    });
+    const rows = [row("paused", "2026-05-09"), row("back", "2026-05-08")];
+    const chips = (el: FEl) => el.querySelectorAll(".chip.late").length;
+
+    mocks.upcomingWps.mockResolvedValue(rows);
+    await renderUpcoming(main as any);
+    expect(chips(main)).toBe(1);
+
+    const work = myWorkSections({ gates: [], wps: rows, recent: [] }, { today: "2026-05-08" }) as FEl;
+    const section = (key: string) => work.querySelectorAll("section.mw-section").find((s: FEl) => s.dataset.section === key)!;
+    expect(section("overdue").textContent).toContain("WP back");
+    expect(section("overdue").textContent).not.toContain("WP paused");
+    expect(section("blocked").textContent).toContain("WP paused");
+    expect(chips(work)).toBe(1);
+
+    expect(chips(viewResults("my_tasks", rows) as FEl)).toBe(1);
+
+    mocks.project.mockResolvedValue({ workpackages: rows, milestones: [], baseline: null });
+    await renderGantt(main as any, { projects: [{ id: "a", title: "Project a" }] });
+    const bars = main.querySelectorAll("rect.bar-bg");
+    expect(bars.length).toBeGreaterThanOrEqual(2);
+    expect(bars.filter((b: FEl) => b.classes.has("late"))).toHaveLength(1);
   });
 
   it("the shared rule: before today is late, today and no date are not", () => {
