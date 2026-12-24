@@ -143,6 +143,7 @@ describe("MCP server", () => {
     const p = JSON.parse(text(await call("create_project", { title: "MCP Views" })));
     const parent = JSON.parse(text(await call("upsert_workpackage", { project_id: p.id, title: "Parent", code: "WP3" })));
     await call("upsert_workpackage", { project_id: p.id, title: "Child", code: "WP3.1", parent_id: parent.id, status: "doing" });
+    await call("upsert_workpackage", { project_id: p.id, title: "Later", code: "WP4" });
     const get = async (args: Record<string, unknown>) => JSON.parse(text(await call("get_project", { id: p.id, ...args })));
 
     const full = await get({ view: "full" });
@@ -152,12 +153,13 @@ describe("MCP server", () => {
 
     const summary = await get({ view: "summary" });
     expect(summary.workpackages).toBeUndefined();
-    expect(summary.counts.doing).toBe(1);
-    expect(summary.counts.items).toBe(full.workpackages.reduce((n: number, w: { children: unknown[] }) => n + 1 + w.children.length, 0));
+    // the parent follows its started child to doing
+    expect(summary.counts.doing).toBe(2);
+    expect(summary.counts.items).toBe(full.workpackages.reduce((n: number, w: { children?: unknown[] }) => n + 1 + (w.children?.length ?? 0), 0));
 
     const outline = await get({ view: "outline", status: ["doing"] });
-    expect(outline.workpackages.map((w: { code: string }) => w.code)).toEqual(["WP3.1"]);
-    expect(Object.keys(outline.workpackages[0]).sort()).toEqual(
+    expect(outline.workpackages.map((w: { code: string }) => w.code)).toEqual(["WP3", "WP3.1"]);
+    expect(Object.keys(outline.workpackages[1]).sort()).toEqual(
       ["code", "id", "overdue", "owner", "parent_id", "progress", "status", "title", "version"].sort(),
     );
 

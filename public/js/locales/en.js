@@ -367,6 +367,10 @@ export default {
     OPEN_WORKPACKAGES: "The project still has open work packages: {list}. Finish, drop or move them first.",
     CLOSURE_FIELDS_MISSING: "Closing needs: {fields}.",
     DROP_REASON_MISSING: "A dropped work package needs a reason.",
+    OPEN_SUBWPS: "There are open sub-work packages: {list}. Mark them done or dropped first.",
+    PARENT_DROPPED: "A work package above is dropped: no open work can go below it. Reopen it first or choose another parent.",
+    PARENT_PROGRESS: "The progress of this work package is calculated from its sub-work packages. Log on one of them, or set its status.",
+    WP_DROPPED: "This work package is dropped. Set a status before logging progress on it.",
     RETENTION: "This item may be deleted permanently from {date}.",
     ACTIVE_PRECONDITIONS_MISSING: "A project needs an owner before it can be active.",
     GATE_LOCKED: "Locked by gate {list}: it needs a go decision first. A person can override the lock in the dashboard.",
@@ -786,6 +790,7 @@ export default {
   doneCount: "{n} done",
   doneShow: "Show",
   doneHide: "Hide",
+  doneOpenWork: "Done, but has open work",
   moveWorkpackage: "Move",
   // /dialog layout
   // dependency links

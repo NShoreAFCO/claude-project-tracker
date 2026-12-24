@@ -26,7 +26,7 @@ const wps: W[] = [
 ];
 
 describe('done toggle helpers', () => {
-  const kids = [{ id: 'k', code: 'WP1.1', title: 'K', status: 'doing' }];
+  const kids = [{ id: 'k', code: 'WP1.1', title: 'K', status: 'done' }];
   const tops: any[] = [
     { id: 'a', code: 'WP1', title: 'Alpha', status: 'done', children: kids },
     { id: 'b', code: 'WP2', title: 'Beta', status: 'doing', children: kids },

@@ -8,16 +8,17 @@
  * deleted on its own earlier stays in the trash. Purge (admin only, after `policy.retention_days`) removes
  * the rows for good. Branches mirror git and stay hard-deleted (with the docs they own).
  */
-import type { Caller } from "../types";
+import type { Caller, WorkpackageRow } from "../types";
 import { POLICY } from "../policy";
 import { isAgent } from "../auth/caller";
 import { requireAction } from "../auth/permissions";
 import { reachStmts } from "./milestones";
-import { agentGateRemovalError, gateClosedSql, gatesEnforced } from "./gates";
+import { agentGateRemovalError, gateClosedSql, gateGuardedBatch, gatesEnforced, startGuard } from "./gates";
 import { REDACTED_FIELDS } from "./persons";
 import { OPEN_WP_STATUSES, TransitionError, isClosedProjectStatus, projectClosedError } from "./rules";
 import { recomputeScheduleStmts, scheduleBatch, storeSchedule } from "./schedule";
-import { NotFoundError, ValidationError, eventStmt, eventStmtIfChanged, eventStmtWhere, now, type Diff } from "./util";
+import { ConflictError, NotFoundError, ValidationError, eventStmt, eventStmtIfChanged, eventStmtWhere, now, type Diff } from "./util";
+import { VERSION_GUARD_FAILED, movedRow, planParentRule, type ParentRule } from "./workpackages";
 
 export type EntityKind = "project" | "workpackage" | "branch" | "milestone" | "context_doc" | "person" | "risk";
 export const ENTITY_KINDS: readonly EntityKind[] = ["project", "workpackage", "branch", "milestone", "context_doc", "person", "risk"];
@@ -284,6 +285,13 @@ export async function deleteEntity(
       );
   // Removing a required WP can complete a milestone.
   if (kind === "workpackage") stmts.push(...reachStmts(db, projectId!, by));
+  // Parent rule: the todo/doing parents above it follow the sub-work packages that stay.
+  const rule =
+    kind === "workpackage" && row.parent_id
+      ? await wpParentRule(db, projectId!, [id, ...children.workpackages], true, String(row.parent_id), by, row.status !== "dropped")
+      : null;
+  if (rule) stmts.unshift(...rule.guards);
+  if (rule) stmts.push(...rule.stmts);
   // The schedule of the remaining plan is stored in the same batch (spec F4); never refused by strict mode.
   const scheduled = kind === "workpackage" || kind === "milestone";
   if (scheduled)
@@ -296,12 +304,51 @@ export async function deleteEntity(
         })
       ).stmts,
     );
-  const res = await scheduleBatch(db, stmts);
-  if (!res[0].meta.changes) {
+  const res = await ruleBatch(db, stmts, rule);
+  if (!res[rule?.guards.length ?? 0].meta.changes) {
     if (scheduled) await storeSchedule(db, projectId!);
     throw new NotFoundError(`${kind} ${id} not found`);
   }
   return { deleted: id, children: total(children) };
+}
+
+/**
+ * The parent rule after WPs `ids` go to the trash (`trashed`) or come back: the project's rows in that state, from the
+ * parent `parentId` up. `emptied`: the trashed WP was a live, not dropped sub-WP of `parentId`.
+ */
+async function wpParentRule(
+  db: D1Database,
+  projectId: string,
+  ids: string[],
+  trashed: boolean,
+  parentId: string,
+  by: Caller,
+  emptied = false,
+): Promise<ParentRule> {
+  const { results } = await db.prepare("SELECT * FROM workpackage WHERE project_id = ?").bind(projectId).all<WorkpackageRow>();
+  const set = new Set(ids);
+  const state = results
+    .map((w) => (set.has(w.id) ? { ...w, deleted_at: trashed ? "trash" : null } : w))
+    .filter((w) => !w.deleted_at || set.has(w.id));
+  return planParentRule(db, projectId, state, [parentId], by, [], undefined, emptied ? [parentId] : []);
+}
+
+/**
+ * scheduleBatch; a failed version guard of the parent rule becomes 409 with the parent that changed meanwhile, a failed
+ * gate guard (`gate`) 409 GATE_LOCKED.
+ */
+async function ruleBatch(
+  db: D1Database,
+  stmts: D1PreparedStatement[],
+  rule: ParentRule | null,
+  gate?: { ids: string[]; by: Caller },
+): Promise<D1Result[]> {
+  try {
+    return gate?.ids.length ? await gateGuardedBatch(db, stmts, gate.ids, gate.by) : await scheduleBatch(db, stmts);
+  } catch (e) {
+    if (!rule || !VERSION_GUARD_FAILED.test(String((e as Error)?.message ?? e))) throw e;
+    throw new ConflictError("version conflict", await movedRow(db, rule.read));
+  }
 }
 
 const parentDeleted = (message: string) => new TransitionError(message, { code: "PARENT_DELETED" });
@@ -402,6 +449,18 @@ export async function restoreEntity(
       );
   const scheduled = kind === "project" || kind === "workpackage" || kind === "milestone";
   if (scheduled) stmts.push(...reachStmts(db, projectId!, by));
+  // Parent rule: the todo/doing parents above it follow the restored sub-work packages too.
+  const rule =
+    kind === "workpackage" && row.parent_id ? await wpParentRule(db, projectId!, [id, ...children.workpackages], false, String(row.parent_id), by) : null;
+  if (rule) stmts.unshift(...rule.guards);
+  if (rule) stmts.push(...rule.stmts);
+  // F5: a started WP restored below a gate-locked one is a start there, as when it is created or un-dropped: refused but
+  // for the system and a WP with its own override (pre-check, and a guard first in the batch).
+  const gate =
+    kind === "workpackage" && row.parent_id && row.status !== "dropped" && !row.gate_override_at
+      ? await startGuard(db, by, null, { status: row.status, progress: Number(row.progress ?? 0), parent_id: row.parent_id })
+      : { stmts: [], ids: [] };
+  stmts.unshift(...gate.stmts);
   // Restored entities bring their schedule issues back, stored in the same batch (spec F4).
   if (scheduled)
     stmts.push(
@@ -415,12 +474,12 @@ export async function restoreEntity(
     );
   let res: D1Result[];
   try {
-    res = await scheduleBatch(db, stmts);
+    res = await ruleBatch(db, stmts, rule, { ids: gate.ids, by });
   } catch (e) {
     if (slug && /UNIQUE/i.test(String((e as Error)?.message))) throw slugTaken(slug);
     throw e;
   }
-  if (!res[0].meta.changes) {
+  if (!res[gate.stmts.length + (rule?.guards.length ?? 0)].meta.changes) {
     if (scheduled) await storeSchedule(db, projectId!);
     throw new NotFoundError(`${kind} ${id} is not in the trash`);
   }

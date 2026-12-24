@@ -12,12 +12,13 @@ import {
   LIVE,
   NotFoundError,
   ValidationError,
+  diffFields,
   eventStmtWhere,
   now,
   parseJsonArray,
   type Diff,
 } from "./util";
-import { gateLockedError, gateLockedSql, gatesEnforced, lockingGates } from "./gates";
+import { gateLockedError, gateLockedSql, gatesEnforced, lockingGates, type GateRef } from "./gates";
 import { resolvePersonRef } from "./persons";
 import { isAgent } from "../auth/caller";
 import { requireAction } from "../auth/permissions";
@@ -189,6 +190,269 @@ export function applyWpRules(before: WpRuleState | null, fields: Record<string, 
     if (!filled(reason))
       throw new TransitionError("status dropped requires drop_reason", { code: "DROP_REASON_MISSING", missing: ["drop_reason"] });
   }
+}
+
+// ---- parents: progress is calculated, never written
+
+/** A parent has a sub-work package that is neither dropped nor in the trash (the ones computeWpProgress averages). */
+export function isParentWp(wps: Iterable<Pick<WorkpackageRow, "id" | "parent_id" | "status"> & { deleted_at?: string | null }>, id: string): boolean {
+  for (const w of wps) if (w.parent_id === id && w.id !== id && !w.deleted_at && w.status !== "dropped") return true;
+  return false;
+}
+
+/**
+ * Whether a create/update carries a progress value that a parent refuses: one that differs from the stored value.
+ * 100 together with status done is what done does by itself.
+ */
+export const changesParentProgress = (before: Pick<WorkpackageRow, "progress">, fields: { status?: unknown; progress?: unknown }): boolean =>
+  typeof fields.progress === "number" && fields.progress !== before.progress && !(fields.status === "done" && fields.progress === 100);
+
+export const parentProgressError = (wp: Pick<WorkpackageRow, "code" | "title">): TransitionError =>
+  new TransitionError(
+    `work package ${wpLabel(wp)} has sub-work packages: progress of a parent is calculated from them; log on one of them, or set the status with upsert_workpackage`,
+    { code: "PARENT_PROGRESS" },
+  );
+
+export const wpDroppedError = (wp: Pick<WorkpackageRow, "code" | "title">): TransitionError =>
+  new TransitionError(`work package ${wpLabel(wp)} is dropped: set a status with upsert_workpackage before logging progress on it`, {
+    code: "WP_DROPPED",
+  });
+
+// ---- status in the tree: a done work package has no open work below it, a dropped one takes its open work along
+
+type TreeRow = Pick<WorkpackageRow, "id" | "parent_id" | "status" | "title" | "code" | "sort"> & { deleted_at?: string | null };
+
+/** A done or dropped ancestor that a write reopened (todo or doing by the parent rule), reported next to the schedule issues. */
+export type ParentReopened = {
+  code: "PARENT_REOPENED";
+  entity: "workpackage";
+  entity_id: string;
+  related_id: string;
+  message: string;
+};
+
+/** A work package as a message names it: code and title. */
+export const wpLabel = (w: Pick<WorkpackageRow, "code" | "title">): string => (w.code ? `${w.code} "${w.title}"` : `"${w.title}"`);
+
+/** Open work packages below `id`, at any depth (trash left out), in list order. */
+export function openDescendants<T extends TreeRow>(wps: Iterable<T>, id: string): T[] {
+  const kids = new Map<string, T[]>();
+  for (const w of wps) if (w.parent_id && !w.deleted_at) kids.set(w.parent_id, [...(kids.get(w.parent_id) ?? []), w]);
+  const open: T[] = [];
+  const seen = new Set<string>([id]);
+  const stack = [id];
+  while (stack.length) {
+    for (const c of kids.get(stack.pop()!) ?? []) {
+      if (seen.has(c.id)) continue;
+      seen.add(c.id);
+      stack.push(c.id);
+      if (isOpenWpStatus(c.status)) open.push(c);
+    }
+  }
+  return open.sort((a, b) => a.sort - b.sort || a.title.localeCompare(b.title));
+}
+
+/** Up to five work packages by name, the rest as a number. */
+const wpNames = (wps: TreeRow[]): string => wps.slice(0, 5).map(wpLabel).join(", ") + (wps.length > 5 ? ` and ${wps.length - 5} more` : "");
+
+/** Open sub-work packages that a write dropped together with the work package above them. */
+export type ChildrenDropped = {
+  code: "CHILDREN_DROPPED";
+  entity: "workpackage";
+  entity_id: string;
+  related_id: "";
+  message: string;
+};
+
+export const childrenDropped = (wp: Pick<WorkpackageRow, "id" | "code" | "title">, dropped: TreeRow[]): ChildrenDropped => ({
+  code: "CHILDREN_DROPPED",
+  entity: "workpackage",
+  entity_id: wp.id,
+  related_id: "",
+  message: `${dropped.length} open sub-work package${dropped.length === 1 ? "" : "s"} below ${wpLabel(wp)} dropped with it: ${wpNames(dropped)}.`,
+});
+
+/**
+ * An ancestor that was reopened although a gate locks it, and is still locked after the write: a reopen that leaves it
+ * unstarted for the lock (todo, or doing only through overridden work) passes. One that would make it count as started
+ * is a start and refused (GATE_LOCKED).
+ */
+export type ParentGateLocked = {
+  code: "PARENT_GATE_LOCKED";
+  entity: "workpackage";
+  entity_id: string;
+  related_id: string;
+  message: string;
+};
+
+export const parentGateLocked = (
+  wp: Pick<WorkpackageRow, "id" | "code" | "title">,
+  gates: GateRef[],
+  status: ReopenStatus,
+): ParentGateLocked => ({
+  code: "PARENT_GATE_LOCKED",
+  entity: "workpackage",
+  entity_id: wp.id,
+  related_id: gates[0].milestone_id,
+  message: `${wpLabel(wp)} is locked by gate ${gates.map((g) => `"${g.title}" (${g.milestone_id})`).join(", ")}; it was reopened (${status}): tell the user.`,
+});
+
+// ---- parent status follows the sub-work packages
+
+/** The two statuses the parent rule chooses between. */
+export type ReopenStatus = "doing" | "todo";
+
+/** Started for the parent rule: doing or done, or any progress. */
+export const isStartedWp = (w: Pick<WorkpackageRow, "status" | "progress">): boolean =>
+  w.status === "doing" || w.status === "done" || w.progress > 0;
+
+type RuleRow = TreeRow & Pick<WorkpackageRow, "progress">;
+
+/** Live children per parent id (dropped ones included: a reopen on the way changes that). */
+function liveChildren<T extends RuleRow>(rows: Iterable<T>): Map<string, string[]> {
+  const kids = new Map<string, string[]>();
+  for (const w of rows) if (w.parent_id && w.parent_id !== w.id && !w.deleted_at) kids.set(w.parent_id, [...(kids.get(w.parent_id) ?? []), w.id]);
+  return kids;
+}
+
+/** The status the parent rule gives `id`: doing with a started live, not dropped child, todo without; null when it is no parent. */
+export function parentRuleStatus<T extends RuleRow>(rows: Iterable<T>, id: string): ReopenStatus | null {
+  let parent = false;
+  for (const w of rows) {
+    if (w.parent_id !== id || w.id === id || w.deleted_at || w.status === "dropped") continue;
+    if (isStartedWp(w)) return "doing";
+    parent = true;
+  }
+  return parent ? "todo" : null;
+}
+
+/**
+ * The parent rule up the chains that start at the parent ids `from` (the state after a write in `byId`): a todo or doing
+ * parent becomes doing when one of its live, not dropped sub-work packages is started, else todo; a parent that turns
+ * doing counts as started for its own parent. `reopen`: done or dropped ancestors the write reopens (they take the rule's
+ * status too). blocked, waiting, done and dropped parents stay. `emptied`: work packages the write took a live, not
+ * dropped sub-work package from (lostParent); one left without any has no started sub-WP: a doing one with progress 0
+ * becomes todo. Returns the new statuses, nearest first.
+ */
+export function parentRuleStatuses<T extends RuleRow>(
+  byId: Map<string, T>,
+  from: Iterable<string | null>,
+  reopen: ReadonlySet<string> = new Set(),
+  emptied: ReadonlySet<string> = new Set(),
+): Map<string, ReopenStatus> {
+  const kids = liveChildren(byId.values());
+  const state = new Map<string, Pick<WorkpackageRow, "status" | "progress">>();
+  const cur = (id: string) => state.get(id) ?? byId.get(id)!;
+  const order: string[] = [];
+  for (const start of from) {
+    for (const a of ancestors(byId, start)) {
+      const s = cur(a.id).status;
+      if (s !== "todo" && s !== "doing" && !reopen.has(a.id)) continue;
+      const list = (kids.get(a.id) ?? []).map(cur).filter((c) => c.status !== "dropped");
+      if (!list.length && !(emptied.has(a.id) && s === "doing" && cur(a.id).progress <= 0)) continue;
+      const next: ReopenStatus = list.some(isStartedWp) ? "doing" : "todo";
+      if (next === s) continue;
+      state.set(a.id, { status: next, progress: a.progress });
+      if (!order.includes(a.id)) order.push(a.id);
+    }
+  }
+  const out = new Map<string, ReopenStatus>();
+  for (const id of order) if (state.get(id)!.status !== byId.get(id)!.status) out.set(id, state.get(id)!.status as ReopenStatus);
+  return out;
+}
+
+/**
+ * The parent a write takes a live, not dropped sub-work package from (`before` → `after`: dropped, trashed or moved
+ * away), else null.
+ */
+export function lostParent(
+  before: Pick<WorkpackageRow, "status" | "parent_id"> & { deleted_at?: string | null },
+  after: Pick<WorkpackageRow, "status" | "parent_id"> & { deleted_at?: string | null },
+): string | null {
+  if (!before.parent_id || before.status === "dropped" || before.deleted_at) return null;
+  return after.status === "dropped" || after.deleted_at || after.parent_id !== before.parent_id ? before.parent_id : null;
+}
+
+/** A write on a parent that set todo or doing against its sub-work packages: the rule's status was stored instead. */
+export type ParentStatus = {
+  code: "PARENT_STATUS";
+  entity: "workpackage";
+  entity_id: string;
+  related_id: "";
+  message: string;
+};
+
+export const parentStatusWarning = (wp: Pick<WorkpackageRow, "id">, status: ReopenStatus): ParentStatus => ({
+  code: "PARENT_STATUS",
+  entity: "workpackage",
+  entity_id: wp.id,
+  related_id: "",
+  message: `status of a parent follows its sub-WPs: ${status}`,
+});
+
+/** What a write reports about the status changes the server made on other work packages. */
+export type StatusWarning = ParentReopened | ChildrenDropped | ParentGateLocked | ParentStatus;
+
+/** 409 for marking `wp` done while work below it is open. */
+export function openSubWpsError(wp: Pick<WorkpackageRow, "code" | "title">, open: TreeRow[]): TransitionError {
+  return new TransitionError(
+    `work package ${wpLabel(wp)} has ${open.length} open sub-work package${open.length === 1 ? "" : "s"}: ${wpNames(open)}; mark them done or dropped first`,
+    { code: "OPEN_SUBWPS", open_workpackages: open.map(({ id, title, status }) => ({ id, title, status })) },
+  );
+}
+
+/** The live ancestors from `parentId` upwards, nearest first. */
+function* ancestors<T extends TreeRow>(byId: Map<string, T>, parentId: string | null): Generator<T> {
+  let cur = parentId;
+  for (let depth = 0; cur && depth < 100; depth++) {
+    const a = byId.get(cur);
+    if (!a || a.deleted_at) return;
+    yield a;
+    cur = a.parent_id;
+  }
+}
+
+/**
+ * The ancestors, nearest first, that a write reopens (to the parent rule's status). `before` is null on create.
+ *
+ * Open work created or moved below a closed chain (a move counts when the work package is open or has open work
+ * below it) reopens its done work packages, up to the first open one; a dropped one on the way refuses it
+ * (409 PARENT_DROPPED).
+ *
+ * A work package reactivated in place (dropped to anything else, done to open) reopens every dropped ancestor, and
+ * every done one that then has open work below it.
+ */
+export function ancestorsToReopen<T extends TreeRow>(
+  byId: Map<string, T>,
+  before: Pick<WorkpackageRow, "status" | "parent_id"> | null,
+  next: { status: string; parent_id: string | null },
+  openBelow: () => boolean,
+): T[] {
+  const open = isOpenWpStatus(next.status);
+  const out: T[] = [];
+  if (before && before.parent_id === next.parent_id) {
+    const reactivated = before.status === "dropped" ? next.status !== "dropped" : before.status === "done" && open;
+    if (!reactivated) return out;
+    let openUnder = open;
+    for (const a of ancestors(byId, next.parent_id)) {
+      if (a.status === "dropped" || (a.status === "done" && openUnder)) {
+        out.push(a);
+        openUnder = true;
+      }
+    }
+    return out;
+  }
+  if (!(open || (before && openBelow()))) return out;
+  for (const a of ancestors(byId, next.parent_id)) {
+    if (isOpenWpStatus(a.status)) break;
+    if (a.status === "dropped")
+      throw new TransitionError(
+        `work package ${wpLabel(a)} is dropped: no open work can be put below it; reopen it first or choose another parent`,
+        { code: "PARENT_DROPPED" },
+      );
+    out.push(a);
+  }
+  return out;
 }
 
 // ---- verification (spec F2)
@@ -417,6 +681,12 @@ export async function moveWorkpackages(
     .all<{ milestone_id: string; workpackage_id: string; role: string }>();
   const removedLinks = links.map((l) => `${l.milestone_id}:${l.role}:${l.workpackage_id}`);
 
+  // Parent rule: a parent that stays behind follows the sub-work packages it keeps.
+  // The moved WPs are open (not dropped), so each parent left behind lost a sub-work package.
+  const behind = new Map(all.filter((w) => !moved.has(w.id)).map((w) => [w.id, w]));
+  const leftParents = ids.map((id) => byId.get(id)!.parent_id).filter((p): p is string => !!p && !moved.has(p));
+  const parentStatuses = parentRuleStatuses(behind, leftParents, new Set(), new Set(leftParents));
+
   // Moving drops the old project's milestone links, so an agent moving a gate-locked WP away would lift
   // the lock (spec F5: agents never override). Refused here and re-checked in the batch guard below.
   const agentLock = isAgent(by) && gatesEnforced();
@@ -434,7 +704,7 @@ export async function moveWorkpackages(
   if (beforeMoveWrite) await beforeMoveWrite();
   const ts = now();
   const versions = JSON.stringify(
-    Object.fromEntries(all.filter((w) => moved.has(w.id) || newDeps.has(w.id)).map((w) => [w.id, w.version])),
+    Object.fromEntries(all.filter((w) => moved.has(w.id) || newDeps.has(w.id) || parentStatuses.has(w.id)).map((w) => [w.id, w.version])),
   );
   const guard = `NOT EXISTS (SELECT 1 FROM workpackage gw JOIN json_each(?) gj ON gw.id = gj.key
       WHERE (gw.version != gj.value OR gw.project_id != ?) AND gw.updated_at != ?)
@@ -454,6 +724,34 @@ export async function moveWorkpackages(
           .prepare(`UPDATE workpackage SET depends_on = ?, version = version + 1, updated_at = ?${act.sql} WHERE id = ? AND ${guard}`)
           .bind(deps, ts, ...act.params, id, ...g),
       );
+  for (const [id, status] of parentStatuses) {
+    const w = byId.get(id)!;
+    const fields: Record<string, unknown> = { status };
+    applyWpRules(w, fields);
+    if (status === "doing" && !w.actual_start) fields.actual_start = ts.slice(0, 10);
+    const diff = diffFields(w as unknown as Record<string, unknown>, { ...w, ...fields }, Object.keys(fields));
+    const cols = Object.keys(diff);
+    const pAct = activitySet(by, ts, true);
+    stmts.push(
+      db
+        .prepare(`UPDATE workpackage SET ${cols.map((f) => `${f} = ?, `).join("")}version = version + 1, updated_at = ?${pAct.sql} WHERE id = ? AND ${guard}`)
+        .bind(...cols.map((f) => (fields[f] ?? null) as string | null), ts, ...pAct.params, id, ...g),
+      eventStmtWhere(
+        db,
+        {
+          by,
+          project_id: from.id,
+          entity: "workpackage",
+          entity_id: id,
+          action: "update",
+          summary: `${w.title}: ${status} (follows its sub-work packages)`,
+          diff,
+        },
+        guard,
+        g,
+      ),
+    );
+  }
   const firstMove = stmts.length;
   for (const id of movedList) {
     const w = byId.get(id)!;

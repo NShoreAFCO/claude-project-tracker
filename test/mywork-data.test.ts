@@ -5,6 +5,7 @@ import { call, installTestKeys, serviceJwt, testCaller, userJwt } from "./helper
 import { createProject } from "../src/data/projects";
 import { upsertWorkpackage } from "../src/data/workpackages";
 import { upsertMilestone } from "../src/data/milestones";
+import { overrideGateLock } from "../src/data/gates";
 import { deleteEntity } from "../src/data/entities";
 import { ensureUserPerson } from "../src/data/persons";
 import { readyToClose, recentForMe } from "../src/data/mywork";
@@ -189,7 +190,8 @@ describe("ready to close", () => {
 
     expect(await ids(p.id)).toEqual(["full", "parent"]);
     const rows = await readyToClose(db, as("editor"), { project_id: p.id });
-    expect(rows[1]).toMatchObject({ project_title: p.title, code: "10", status: "todo", progress: 0, effective_progress: 100, verification: "none" });
+    // the parent follows its done children to doing
+    expect(rows[1]).toMatchObject({ project_title: p.title, code: "10", status: "doing", progress: 0, effective_progress: 100, verification: "none" });
   });
 
   it("leaves out trashed and closed projects and trashed work packages", async () => {
@@ -211,13 +213,21 @@ describe("ready to close", () => {
   it("leaves out work locked by a closed gate or by a milestone not reached yet", async () => {
     const p = await project();
     await add(p.id, "root", { status: "todo", progress: 0 });
-    await add(p.id, "behind", { parent_id: `${p.id}-root` });
+    await add(p.id, "behind", { parent_id: `${p.id}-root`, status: "todo", progress: 0 });
+    await add(p.id, "old", { status: "todo", progress: 0 });
+    await add(p.id, "oldkid", { parent_id: `${p.id}-old` });
     await add(p.id, "later", {});
     await add(p.id, "free", {});
-    await upsertMilestone(db, p.id, { title: "Closed gate", gate: true, unlocks: [`${p.id}-root`] }, SYS);
+    await upsertMilestone(db, p.id, { title: "Closed gate", gate: true, unlocks: [`${p.id}-root`, `${p.id}-old`] }, SYS);
     await upsertMilestone(db, p.id, { title: "Not reached", unlocks: [`${p.id}-later`] }, SYS);
+    // A person lets behind start before the decision: root follows it to doing and stays the lock root.
+    await overrideGateLock(db, `${p.id}-behind`, "needed early", as("editor"));
+    await add(p.id, "behind", { parent_id: `${p.id}-root` });
+    expect((await db.prepare("SELECT status FROM workpackage WHERE id = ?").bind(`${p.id}-root`).first<{ status: string }>())!.status).toBe("doing");
+    // A parent stored todo over started work before parents followed their sub-work packages: locked with its subtree.
+    await db.prepare("UPDATE workpackage SET status = 'todo' WHERE id = ?").bind(`${p.id}-old`).run();
 
-    expect(await ids(p.id)).toEqual(["free"]);
+    expect((await ids(p.id)).sort()).toEqual(["behind", "free"]);
   });
 
   it("offers sign_off work to deciders only, also to the decision maker who does not own it; viewers get nothing", async () => {

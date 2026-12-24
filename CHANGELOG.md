@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.8.3 — 2026-12-24 (parent rules, login lifetime)
+
+No migration. Deploy only. No MCP tool added or removed, but writes on work packages with sub-work packages follow new rules, with new refusals (409) and warnings, listed below.
+
+### Changed
+- A parent's status follows its sub-work packages. A `todo` or `doing` parent is `doing` while at least one sub-work package is started (doing, done or with progress), else `todo`, up the whole chain. Setting the other value on a parent stores the calculated one and returns the warning `PARENT_STATUS`. `blocked`, `waiting`, `done` and `dropped` parents are left alone.
+- A parent's progress is calculated only. Logging or setting progress on a work package that has sub-work packages is refused (`PARENT_PROGRESS`), as is logging progress on a dropped one (`WP_DROPPED`). Notes, logs without progress and effort stay possible.
+- Dropping a work package drops the open work below it with the same reason (warning `CHILDREN_DROPPED`). Done and already dropped sub-work packages stay as they are.
+- Reactivating a work package reopens its closed parents (warning `PARENT_REOPENED`); its siblings and children stay as they are.
+- Gate locks: started work cannot come back below a gate lock by un-dropping, restoring or reopening (`GATE_LOCKED`). When a parent is reopened but stays locked, the write returns the warning `PARENT_GATE_LOCKED`. A parent that is `doing` only because of overridden work below it still counts as not started, so the lock on its other sub-work packages stays.
+
+### Fixed
+- MCP logins no longer end 30 days after login however often they are used. A login now ends only after 30 days without use (#95).
+- A done work package no longer hides open work below it (#92). The dashboard keeps it unfolded like any other parent and shows "Done, but has open work". Mark complete is not offered while open work is below.
+- A work package can no longer be set to done while a sub-work package is open (`OPEN_SUBWPS`). Adding or moving open work below a done one reopens it (`PARENT_REOPENED`); below a dropped one it is refused (`PARENT_DROPPED`).
+- `docs/INSTALL.md`: two new troubleshooting rows for MCP logins.
+
+### Good to know
+- Existing data is not repaired. A parent whose stored status disagrees with its sub-work packages keeps it until the next change below it. If work below it had already started, that change can also end an old gate lock.
+- A gate added after a sub-work package has really started does not lock that sub-work package's parent.
+
+Upgrade: `git fetch upstream && git merge upstream/main`, then `npm install`, `npm test`, `npm run check`, `npm run deploy`. No migration.
+
 ## v0.8.2 — 2026-12-06 (version in the sidebar)
 
 No migration. Deploy only. MCP unchanged.

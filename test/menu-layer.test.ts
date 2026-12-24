@@ -127,11 +127,15 @@ describe("Mark complete on a finished work package", () => {
     markCompleteDialog.mockClear();
   });
   const leaf = (o: object = {}) => ({ id: "a", status: "doing", progress: 100, ...o });
-  const parent = (o: object = {}) => ({ id: "p", status: "doing", progress: 0, effective_progress: 100, children: [leaf()], ...o });
+  const parent = (o: object = {}) => ({ id: "p", status: "doing", progress: 0, effective_progress: 100, children: [leaf({ status: "done" })], ...o });
 
   it("canMarkDone: leaf at 100 % and parent with effective 100 %", () => {
     expect(canMarkDone(leaf())).toBe(true);
     expect(canMarkDone(parent())).toBe(true);
+  });
+  it("canMarkDone: not with open work below, at any depth", () => {
+    expect(canMarkDone(parent({ children: [leaf()] }))).toBe(false);
+    expect(canMarkDone(parent({ children: [leaf({ status: "done", children: [leaf({ status: "todo" })] })] }))).toBe(false);
   });
   it("canMarkDone: not for done, dropped or below 100 %", () => {
     expect(canMarkDone(leaf({ status: "done" }))).toBe(false);

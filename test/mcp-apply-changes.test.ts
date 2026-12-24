@@ -275,7 +275,8 @@ describe("apply_changes: happy path", () => {
     const sa: any = await snapshot(a);
     expect(sa.wps.length).toBeGreaterThan(2);
     expect(sa.ms).toHaveLength(3);
-    expect(sa.events).toHaveLength(20);
+    // 20 op events plus 2 parent switches (T06 done: WP5.1 and WP5 follow it to doing), on both paths alike
+    expect(sa.events).toHaveLength(22);
     expect(JSON.stringify(sa)).toContain("Ann Parity");
     expect(sa).toEqual(await snapshot(b));
     // Person lookups in memory: owner by name and by email, stakeholder by email, verified_by by email.
@@ -284,9 +285,12 @@ describe("apply_changes: happy path", () => {
     expect(st.results).toHaveLength(1);
     expect((await row(out.ops[0].id)).owner_person_id).toBeTruthy();
     expect((await row(out.ops[2].id)).owner_person_id).toBeTruthy();
-    // Audit: one event per op, in array order, actor mcp:<client>, the login's person.
+    // Audit: one event per op, in array order, actor mcp:<client>, the login's person; the parent switches after T06's.
     const ev = (await events(a)).filter((e) => e.entity !== "project");
-    expect(ev.map((e) => e.entity_id)).toEqual(out.ops.map((l: any) => l.id));
+    const switched = ev.filter((e) => /follows its sub-work packages/.test(e.summary ?? ""));
+    expect(switched.map((e) => e.entity_id)).toEqual([out.ops[10].id, out.ops[9].id]);
+    expect(ev.indexOf(switched[0])).toBe(13);
+    expect(ev.filter((e) => !switched.includes(e)).map((e) => e.entity_id)).toEqual(out.ops.map((l: any) => l.id));
     expect(new Set(ev.map((e) => e.actor))).toEqual(new Set(["mcp:Claude Test"]));
     expect(new Set(ev.map((e) => e.person_id))).toEqual(new Set([await loginId()]));
   }, 60_000);
@@ -441,9 +445,14 @@ describe("apply_changes: refusals", () => {
 
   it("gate lock: (a) start a locked WP, (b) progress under a locked parent", async () => {
     const g = await gatedProject();
-    const out = await refused(g.pid, [{ op: "wp", id: g.c, title: "C2" }, { op: "wp", id: g.b, status: "doing" }], "GATE_LOCKED", 1, "conflict");
+    const out = await refused(g.pid, [{ op: "wp", id: g.c, title: "C2" }, { op: "wp", id: g.b1, status: "doing" }], "GATE_LOCKED", 1, "conflict");
     expect(out.current.gates[0].milestone_id).toBe(g.g);
     await refused(g.pid, [{ op: "wp", id: g.b1, progress: 10 }], "GATE_LOCKED", 0);
+    // doing on the parent b itself starts nothing: it stores the rule's todo (no started sub-WP), and b stays locked
+    const direct = await apply(g.pid, [{ op: "wp", id: g.b, status: "doing" }]);
+    expect(direct.warnings.map((w: any) => w.code)).toEqual(["PARENT_STATUS"]);
+    expect((await row(g.b)).status).toBe("todo");
+    expect([...(await gateLockedWpIds(db, g.pid)).keys()].sort()).toEqual([g.b, g.b1].sort());
   });
 
   it("gate lock: (c) a gate created by an earlier op locks a later start; (d) start, then gate, is allowed", async () => {
@@ -474,10 +483,16 @@ describe("apply_changes: refusals", () => {
     let seen: Map<string, unknown> | null = null;
     setAfterPlanForTesting((l) => (seen = l));
     const before = (await events(g.pid)).length;
-    await apply(g.pid, [{ op: "wp", id: g.a, status: "done" }, { op: "wp", id: g.b, status: "doing" }]);
+    await apply(g.pid, [{ op: "wp", id: g.a, status: "done" }, { op: "wp", id: g.b1, status: "doing" }]);
+    expect((await row(g.b1)).status).toBe("doing");
     expect((await row(g.b)).status).toBe("doing");
     const ev = (await events(g.pid)).slice(before).filter((e) => e.entity !== "project");
-    expect(ev.map((e) => `${e.entity}/${e.action}`)).toEqual(["workpackage/update", "milestone/reached", "workpackage/update"]);
+    expect(ev.map((e) => `${e.entity}/${e.action}/${e.entity_id === g.b ? "b" : ""}`)).toEqual([
+      "workpackage/update/",
+      "milestone/reached/",
+      "workpackage/update/",
+      "workpackage/update/b",
+    ]);
     expect([...seen!.keys()].sort()).toEqual([...(await gateLockedWpIds(db, g.pid)).keys()].sort());
   });
 
@@ -509,6 +524,54 @@ describe("apply_changes: refusals", () => {
     const d = await wp(done, { code: "D", title: "D", status: "done" });
     await db.prepare("UPDATE project SET status = 'done' WHERE id = ?").bind(done).run();
     await refused(done, [{ op: "wp", id: d, status: "doing" }], "PROJECT_CLOSED", 0);
+  });
+
+  it("done parents: children closed first passes, the parent first is refused", async () => {
+    const pid = await project();
+    const p = await wp(pid, { code: "P", title: "Parent" });
+    const c = await wp(pid, { code: "C", title: "Child", parent_id: p });
+    const out = await refused(pid, [{ op: "wp", id: p, status: "done" }, { op: "wp", id: c, status: "done" }], "OPEN_SUBWPS", 0);
+    expect(out.message).toMatch(/^op 0: .*C "Child"/);
+    expect(out.current.open_workpackages).toEqual([{ id: c, title: "Child", status: "todo" }]);
+    const ok = await apply(pid, [{ op: "wp", id: c, status: "done" }, { op: "wp", id: p, status: "done" }]);
+    expect(ok.warnings).toBeUndefined();
+  });
+
+  it("done parents: new open work reopens them, also one an earlier op closed", async () => {
+    const pid = await project();
+    const top = await wp(pid, { code: "P", title: "Parent", status: "done" });
+    const sub = await wp(pid, { code: "S", title: "Sub", parent_id: top, status: "done" });
+    const status = async () =>
+      (await db.prepare("SELECT id, status, version FROM workpackage WHERE id IN (?, ?)").bind(top, sub).all()).results;
+    const out = await apply(pid, [{ op: "wp", code: "T", title: "Task", parent_id: sub, description_md: "d" }]);
+    expect(out.warnings).toEqual([
+      expect.objectContaining({ code: "PARENT_REOPENED", entity_id: sub, op: 0 }),
+      expect.objectContaining({ code: "PARENT_REOPENED", entity_id: top, op: 0 }),
+    ]);
+    expect(await status()).toEqual(expect.arrayContaining([expect.objectContaining({ id: top, status: "doing", version: 2 })]));
+
+    // close everything, add open work again and edit the reopened parent with the version read before the call
+    const task = out.ops[0].id;
+    await apply(pid, [{ op: "wp", id: task, status: "done" }, { op: "wp", id: sub, status: "done" }, { op: "wp", id: top, status: "done" }]);
+    const again = await apply(pid, [
+      { op: "wp", code: "U", title: "More", parent_id: sub },
+      { op: "wp", id: top, title: "Parent renamed", expected_version: 3 },
+    ]);
+    expect(again.ops[1]).toMatchObject({ id: top, version: 5 });
+    expect(await status()).toEqual(expect.arrayContaining([expect.objectContaining({ id: top, status: "doing", version: 5 })]));
+
+    const fresh = await apply(pid, [
+      { op: "wp", code: "N", title: "New parent", status: "done" },
+      { op: "wp", title: "New child", parent_id: "@N" },
+    ]);
+    // reopened by the parent rule: its only sub-WP is not started
+    expect(fresh.ops[0]).toMatchObject({ version: 2, status: "todo" });
+    await refused(
+      pid,
+      [{ op: "wp", code: "D", title: "Gone", status: "dropped", drop_reason: "no" }, { op: "wp", title: "x", parent_id: "@D" }],
+      "PARENT_DROPPED",
+      1,
+    );
   });
 
   it("expected_version mismatch on op 5: 409 with current slimmed to op 5's fields", async () => {

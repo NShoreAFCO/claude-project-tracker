@@ -1,6 +1,7 @@
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "./types";
 import { handleDefault } from "./router";
+import { MCP_LOGIN_IDLE_TTL_S } from "./auth/lifetimes";
 import { mcpApiHandler } from "./mcp/server";
 import { isAuditConfigured, runAuditExport } from "./audit/export";
 
@@ -18,6 +19,7 @@ function getProvider(env: Env): OAuthProvider<Env> {
       authorizeEndpoint: "/authorize",
       tokenEndpoint: "/oauth/token",
       clientRegistrationEndpoint: "/oauth/register",
+      refreshTokenIdleTTL: MCP_LOGIN_IDLE_TTL_S,
       resourceMetadata: { resource: `${base}/mcp`, resource_name: "Project Tracker" },
     });
     providerFor = base;

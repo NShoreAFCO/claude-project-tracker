@@ -370,6 +370,12 @@ export default {
     OPEN_WORKPACKAGES: "Das Projekt hat noch offene Arbeitspakete: {list}. Erledigen, verwerfen oder verschieben Sie sie zuerst.",
     CLOSURE_FIELDS_MISSING: "Zum Abschließen fehlt: {fields}.",
     DROP_REASON_MISSING: "Ein verworfenes Arbeitspaket braucht einen Grund.",
+    OPEN_SUBWPS: "Es gibt offene Unterpakete: {list}. Erledigen oder verwerfen Sie diese zuerst.",
+    PARENT_DROPPED:
+      "Ein übergeordnetes Arbeitspaket ist verworfen: darunter kann keine offene Arbeit liegen. Öffnen Sie es zuerst erneut oder wählen Sie ein anderes übergeordnetes Arbeitspaket.",
+    PARENT_PROGRESS:
+      "Der Fortschritt dieses Arbeitspakets wird aus seinen Unterpaketen berechnet. Erfassen Sie ihn auf einem davon oder setzen Sie den Status.",
+    WP_DROPPED: "Dieses Arbeitspaket ist verworfen. Setzen Sie zuerst einen Status, bevor Sie Fortschritt erfassen.",
     RETENTION: "Dieses Element darf ab {date} endgültig gelöscht werden.",
     ACTIVE_PRECONDITIONS_MISSING: "Ein Projekt braucht eine verantwortliche Person, bevor es aktiv sein kann.",
     GATE_LOCKED:
@@ -797,6 +803,7 @@ export default {
   doneCount: "{n} erledigt",
   doneShow: "Anzeigen",
   doneHide: "Ausblenden",
+  doneOpenWork: "Erledigt, aber mit offener Arbeit",
   moveWorkpackage: "Verschieben",
   // /dialog layout
   // dependency links

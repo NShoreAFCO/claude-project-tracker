@@ -1,9 +1,19 @@
 import type { Caller, EventOut, EventRow, ScoreRow, TokenCostRow, WorkpackageRow } from "../types";
 import { reachStmts } from "./milestones";
 import { gateGuardStmt, gateGuardedBatch, gateLockedError, lockingGates } from "./gates";
-import { LIVE, NotFoundError, ValidationError, eventStmt, newId, now, type Diff } from "./util";
+import { ConflictError, LIVE, NotFoundError, ValidationError, eventStmt, newId, now, type Diff } from "./util";
 import { activitySet } from "./activity";
-import { TransitionError, signOffGuardStmt, verificationGuardStmt, verificationGuarded, verificationRequiredError } from "./rules";
+import { VERSION_GUARD_FAILED, listWorkpackages, movedRow, planParentRule, versionGuardStmt } from "./workpackages";
+import {
+  TransitionError,
+  parentProgressError,
+  signOffGuardStmt,
+  verificationGuardStmt,
+  verificationGuarded,
+  verificationRequiredError,
+  wpDroppedError,
+  parentRuleStatus,
+} from "./rules";
 import { canDo, requireAction } from "../auth/permissions";
 
 async function requireProject(db: D1Database, id: string): Promise<void> {
@@ -136,6 +146,24 @@ const DONE_GUARD_FAILED = /NOT NULL constraint failed: workpackage\.weight/i;
 const doneGuardStmt = (db: D1Database, wpId: string): D1PreparedStatement =>
   db.prepare("UPDATE workpackage SET weight = NULL WHERE id = ? AND status = 'done'").bind(wpId);
 
+/** SQL: WP alias `w` has a sub-work package that is neither dropped nor in the trash (isParentWp). */
+const hasLiveChildSql = (w: string): string =>
+  `EXISTS (SELECT 1 FROM workpackage c WHERE c.parent_id = ${w}.id AND c.id != ${w}.id AND c.deleted_at IS NULL AND c.status != 'dropped')`;
+
+/** A dropped work package and a parent take no progress value; read from the stored rows. */
+async function progressRefusal(db: D1Database, wp: WorkpackageRow): Promise<TransitionError | null> {
+  const now = await db
+    .prepare(`SELECT w.status, ${hasLiveChildSql("w")} AS parent FROM workpackage w WHERE w.id = ?`)
+    .bind(wp.id)
+    .first<{ status: string; parent: number }>();
+  if (now?.status === "dropped") return wpDroppedError(wp);
+  return now?.parent ? parentProgressError(wp) : null;
+}
+
+/** Guard for a progress value (first in the batch): fails when progressRefusal applies when the batch runs. */
+const progressGuardStmt = (db: D1Database, wpId: string): D1PreparedStatement =>
+  db.prepare(`UPDATE workpackage SET weight = NULL WHERE id = ? AND (status = 'dropped' OR ${hasLiveChildSql("workpackage")})`).bind(wpId);
+
 /**
  * Spec §25 (D21 d): a person in the dashboard with write access may authorise a progress log on a done
  * WP (same who-may rule as the gate override). Agents, service tokens and the system never can.
@@ -223,10 +251,24 @@ export async function logProgress(
     gateGuard.stmts.push(gateGuardStmt(db, plog.id));
     gateGuard.ids.push(plog.id);
   }
+  // A progress value goes to a work package whose progress is its own: not dropped, not a parent.
+  if (plog && progress !== null) {
+    const refused = await progressRefusal(db, plog);
+    if (refused) throw refused;
+  }
   // A WP that becomes done between the read and the write must not take an unauthorised progress log.
   const doneGuard = plog && !wasDone ? [doneGuardStmt(db, plog.id)] : [];
-  // Spec F3, D21 (b): a progress log on a todo WP moves it to doing; progress >= 100 finishes it.
-  const nextStatus = plog ? (progress !== null && progress >= 100 ? "done" : plog.status === "todo" ? "doing" : plog.status) : null;
+  // Spec F3, D21 (b): a progress log on a todo WP moves it to doing; progress >= 100 finishes it. A log without
+  // progress on a todo parent starts nothing: the parent rule alone sets its status (null: no parent).
+  const ruleStatus =
+    plog && progress === null && plog.status === "todo" ? parentRuleStatus(await listWorkpackages(db, input.project_id), plog.id) : null;
+  const nextStatus = plog
+    ? progress !== null && progress >= 100
+      ? "done"
+      : plog.status === "todo"
+        ? (ruleStatus ?? "doing")
+        : plog.status
+    : null;
   // F2: progress >= 100 completes the WP; with a verification method the caller's person verifies it
   // (no person: refused, and re-checked by a guard first in the batch in case a verification appears meanwhile).
   const completes = !!plog && !wasDone && progress !== null && progress >= 100;
@@ -261,7 +303,7 @@ export async function logProgress(
         )
         .bind(progress, progress, progress, progress, progress, verifier, progress, ts, today, progress, today, ts, ...act.params, plog.id),
     );
-  } else if (plog && plog.status === "todo") {
+  } else if (plog && plog.status === "todo" && nextStatus === "doing") {
     stmts.push(
       db
         .prepare(
@@ -269,7 +311,7 @@ export async function logProgress(
         )
         .bind(today, ts, ...act.params, plog.id),
     );
-  } else if (plog && !plog.actual_start && plog.status !== "dropped") {
+  } else if (plog && !plog.actual_start && plog.status !== "dropped" && nextStatus !== "todo") {
     // D21 (b): a log on a WP under way (doing, blocked, waiting) without an actual start records it once.
     stmts.push(
       db
@@ -283,7 +325,8 @@ export async function logProgress(
   if (plog && nextStatus !== plog.status) diff.status = [plog.status, nextStatus];
   // D21 (b): the first progress log on a WP is its actual start (the log date, whatever the planned start);
   // reaching 100 is its actual end. Planned dates never move from a log (D21 f).
-  if (plog && !wasDone && !plog.actual_start && (progress !== null || plog.status !== "dropped")) diff.actual_start = [null, today];
+  if (plog && !wasDone && !plog.actual_start && nextStatus !== "todo" && (progress !== null || plog.status !== "dropped"))
+    diff.actual_start = [null, today];
   if (completes) diff.actual_end = [plog!.actual_end ?? null, today];
   // The automatic dates must leave a valid pair (end not before start); refuse before anything is written.
   if (plog && (diff.actual_start || diff.actual_end)) {
@@ -335,15 +378,33 @@ export async function logProgress(
     }),
   );
   const reach = Object.keys(diff).length ? reachStmts(db, input.project_id, by) : [];
-  const guards = [...doneGuard, ...gateGuard.stmts, ...verifyGuard];
-  const batch = [...guards, ...stmts, ...reach];
+  const progressGuard = plog && progress !== null ? [progressGuardStmt(db, plog.id)] : [];
+  // Parent rule: the todo/doing parents above a work package that started (or whose status changed) follow it.
+  const nextProgress = plog && !wasDone && progress !== null ? progress : (plog?.progress ?? 0);
+  const rule =
+    plog?.parent_id && (nextStatus !== plog.status || nextProgress !== plog.progress)
+      ? await planParentRule(
+          db,
+          input.project_id,
+          (await listWorkpackages(db, input.project_id)).map((w) => (w.id === plog.id ? { ...w, status: nextStatus!, progress: nextProgress } : w)),
+          [plog.parent_id],
+          by,
+        )
+      : null;
+  // The logged WP is version-guarded like any other write; the parents the rule changes too.
+  const ruleGuards = plog ? [versionGuardStmt(db, plog.id, plog.version), ...(rule?.guards ?? [])] : [];
+  const guards = [...doneGuard, ...gateGuard.stmts, ...progressGuard, ...verifyGuard, ...ruleGuards];
+  const batch = [...guards, ...stmts, ...(rule?.stmts ?? []), ...reach];
   if (beforeProgressWrite) await beforeProgressWrite();
   let res: D1Result[];
   try {
     res = await verificationGuarded(db, wp?.id ?? "", () => gateGuardedBatch(db, batch, gateGuard.ids, by), signOffGuarded ? by : undefined);
   } catch (e) {
-    if (plog && DONE_GUARD_FAILED.test(String((e as Error)?.message ?? e))) throw wpDoneError(plog.id, by);
+    if (plog && DONE_GUARD_FAILED.test(String((e as Error)?.message ?? e)))
+      throw (progress !== null && (await progressRefusal(db, plog))) || wpDoneError(plog.id, by);
     if (e instanceof TransitionError && e.current?.code === "GATE_LOCKED") throw lockedLogError(e);
+    if (plog && VERSION_GUARD_FAILED.test(String((e as Error)?.message ?? e)))
+      throw new ConflictError("version conflict", (await movedRow(db, [plog, ...(rule?.read ?? [])])) ?? plog);
     throw e;
   }
   const eventId = Number(res[guards.length + stmts.length - 1].meta.last_row_id);
