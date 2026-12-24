@@ -2197,7 +2197,7 @@ details.cat-empty[open] > summary.cat-head::before {
   display: grid;
   align-items: center;
   column-gap: 10px;
-  grid-template-columns: [fold] 36px [code] 66px [ttl] minmax(0, 1fr) [st] 104px [dt] 200px [own] 34px [pct] 130px;
+  grid-template-columns: [fold] 36px [code] 66px [ttl] minmax(0, 1fr) [st] 104px [dt] 200px [own] 92px [pct] 130px;
 }
 .tw-head {
   font-size: 12px;
@@ -2518,6 +2518,22 @@ dialog.fixed .modal-foot {
   align-items: center;
   gap: 6px;
   flex-wrap: nowrap;
+}
+/* quiet tree rows: Edit and the menu show with their row; opacity keeps their space and their place in the tab order */
+.tw-quiet > :not(.row-primary) {
+  opacity: 0;
+}
+.tw-row:hover .tw-quiet > *,
+.tw-row:focus-within .tw-quiet > *,
+.tw-ms:hover .tw-quiet > *,
+.tw-ms:focus-within .tw-quiet > *,
+.tw-quiet:has([aria-expanded="true"]) > * {
+  opacity: 1;
+}
+@media (hover: none) {
+  .tw-quiet > :not(.row-primary) {
+    opacity: 1;
+  }
 }
 /* slim gate and milestone rows */
 /* same fold / code / title columns as the work package rows, so the actions start at the title */

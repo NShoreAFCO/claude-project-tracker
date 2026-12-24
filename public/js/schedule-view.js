@@ -21,7 +21,10 @@ export function issueList(entity, titleOf) {
 export function scheduleMeta(entity) {
   const nodes = [];
 
-  if (entity.baseline_end != null) {
+  // baseline and slip only once a date has moved
+  const moved = entity.slip_days != null && entity.slip_days !== 0;
+
+  if (moved && entity.baseline_end != null) {
     // milestones have only a baseline due date (no start)
     nodes.push(
       h(
@@ -33,9 +36,8 @@ export function scheduleMeta(entity) {
     );
   }
 
-  const slip = slipText(entity.slip_days);
-  if (slip !== null) {
-    nodes.push(h("span.slip", { class: entity.slip_days > 0 ? "late" : "" }, slip));
+  if (moved) {
+    nodes.push(h("span.slip", { class: entity.slip_days > 0 ? "late" : "" }, slipText(entity.slip_days)));
   }
 
   if (entity.critical) {
