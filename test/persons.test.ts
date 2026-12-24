@@ -440,6 +440,11 @@ describe("owner and sponsor by initials", () => {
     }
     const risk = await upsertRisk(db, p.id, { type: "risk", title: "R", owner: "QX", probability: 2, impact: 2 }, testCaller());
     expect(risk.owner).toEqual({ text: "QX" });
+    const edited = await upsertRisk(db, p.id, { id: risk.id, type: "risk", title: "R", owner: "QX", probability: 3, impact: 2 }, testCaller());
+    expect(edited.owner).toEqual({ text: "QX" });
+    const decided = await updateProject(db, p.id, { decision_maker: "QX", title: "Initials still excluded" }, testCaller());
+    expect(decided.decision_maker).toEqual({ text: "QX" });
+    expect(brief(decided.warnings)).toEqual([]);
   });
 
   it("warns on project create and update, never for null, empty or the unchanged text", async () => {
@@ -490,6 +495,17 @@ describe("owner and sponsor by initials", () => {
       const changed = await updateProject(db, p.id, { [field]: "oz" }, testCaller());
       expect(changed[field]).toMatchObject({ person_id: sole.id });
     }
+  });
+
+  it("cuts owner warnings at the warning cap and keeps the description reminder", async () => {
+    const p = await project("Initials cap");
+    const ops = Array.from({ length: 55 }, (_, i) => ({ op: "wp" as const, title: "Task " + i, owner: "Unknown " + i }));
+    const out = await applyChanges(db, p.id, ops, testCaller());
+    const codes = out.warnings!.map((w) => w.code);
+    expect(codes).toHaveLength(50);
+    expect(codes.filter((c) => c === "OWNER_NOT_FOUND")).toHaveLength(49);
+    expect(codes[49]).toBe("NO_DESCRIPTION");
+    expect(out.warnings_more).toBe(6);
   });
 
   it("gives the same owner and warning through REST and apply_changes", async () => {

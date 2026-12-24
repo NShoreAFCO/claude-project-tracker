@@ -186,7 +186,7 @@ CREATE INDEX ctx_owner ON context_doc(owner_kind, owner_id);
 
 ## 5. MCP tools
 
-R1 adds owner, closure and trash fields and tools (§15–§17); the 23-tool total is counted there. R2 adds `create_baseline` (§18) and `record_gate_decision` (§19), 25 tools. R3 adds `upsert_risk` and `list_risks` (§21), 27 tools. R4 adds `get_portfolio_summary` (§22), 28 tools.
+R1 adds owner, closure and trash fields and tools (§15–§17); the 23-tool total is counted there. R2 adds `create_baseline` (§18) and `record_gate_decision` (§19), 25 tools. R3 adds `upsert_risk` and `list_risks` (§21), 27 tools. R4 adds `get_portfolio_summary` (§22), 28 tools. Later releases added more: the server registers 32 tools now.
 
 zod schemas, short imperative descriptions, compact JSON output.
 
