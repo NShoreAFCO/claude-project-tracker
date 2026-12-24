@@ -18,14 +18,15 @@ const SCOPES = ["assigned", "all"];
 
 let renderSeq = 0;
 
-const storageKey = (personId) => `tracker.myWork.${personId ?? "none"}`;
+// "2": the default changed to "all", so a choice stored under the old key is not read
+const storageKey = (personId) => `tracker.myWork2.${personId ?? "none"}`;
 
 function loadScope(personId) {
   try {
     const value = globalThis.localStorage.getItem(storageKey(personId));
-    return SCOPES.includes(value) ? value : "assigned";
+    return SCOPES.includes(value) ? value : "all";
   } catch {
-    return "assigned";
+    return "all";
   }
 }
 
@@ -230,7 +231,7 @@ export async function renderMyWork(main, state) {
     );
     scopeSelect.value = scope;
     scopeSelect.addEventListener("change", () => {
-      scope = SCOPES.includes(scopeSelect.value) ? scopeSelect.value : "assigned";
+      scope = SCOPES.includes(scopeSelect.value) ? scopeSelect.value : "all";
       saveScope(personId, scope);
       void load(host);
     });
@@ -257,33 +258,33 @@ export async function renderMyWork(main, state) {
     const assigned = scope === "assigned";
     const withProject = (params) => (projectId ? { ...params, project_id: projectId } : params);
     let data;
-    let recentError = null;
+    const failed = (e) => ({ error: e?.message || String(e) });
+    const scoped = { assigned_only: assigned ? 1 : "" };
     try {
-      const [gates, ready, wps, recent] = await Promise.all([
+      // the reviews and the recent feed may fail on their own: the other sections still render
+      const [gates, reviews, ready, wps, recent] = await Promise.all([
         api.openGates(withProject({ scope: "me" })),
-        api.readyWps(withProject({ assigned_only: assigned ? 1 : "" })),
-        api.myWps(withProject({ assigned_only: assigned ? 1 : "" })),
-        api.myRecent(withProject({ assigned_only: assigned ? 1 : "", days: 7, limit: 20 })).catch((e) => ({ error: e })),
+        api.reviewWps(withProject({})).catch(failed),
+        api.readyWps(withProject(scoped)),
+        api.myWps(withProject(scoped)),
+        api.myRecent(withProject({ ...scoped, days: 7, limit: 20 })).catch(failed),
       ]);
-      recentError = Array.isArray(recent) ? null : recent?.error || new Error("recent");
-      data = { gates, ready, wps, recent: recentError ? [] : recent };
+      data = {
+        gates,
+        ready,
+        wps,
+        reviews: reviews.error ? [] : reviews,
+        reviewsError: reviews.error,
+        recent: recent.error ? [] : recent,
+        recentError: recent.error,
+      };
     } catch (error) {
       if (!droppedNow()) clear(host, h("p.mydash-error", {}, t("mydLoadFailed", { error: error?.message || String(error) })));
       return;
     }
     if (droppedNow()) return;
     const today = new Date().toISOString().slice(0, 10);
-    const sections = myWorkSections(data, { today });
-    if (recentError) {
-      const empty = [...sections.querySelectorAll("section.mw-section")]
-        .find((s) => s.dataset.section === "recent")
-        ?.querySelector("p.empty");
-      if (empty) {
-        empty.className = "mydash-error";
-        empty.textContent = t("mydLoadFailed", { error: recentError?.message || String(recentError) });
-      }
-    }
-    clear(host, sections);
+    clear(host, myWorkSections(data, { today }));
   }
 
   if (currentView()) {

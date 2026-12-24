@@ -767,22 +767,29 @@ export default {
   // my work
   mw: {
     title: "My work",
+    check: "Waiting for your check",
     decisions: "Decisions waiting on me",
-    overdue: "Overdue",
-    due14: "Due in 14 days",
-    blocked: "Waiting or blocked",
+    ask: "Ask again",
+    doNext: "Do next",
+    stale: "Needs a new date",
+    later: "Later and waiting",
     recent: "Recently changed",
     empty: {
+      check: "Waiting for your check: nothing.",
       decisions: "No decisions waiting.",
-      overdue: "Nothing overdue.",
-      due14: "Nothing due in the next 14 days.",
-      blocked: "Nothing waiting or blocked.",
+      ask: "Ask again: nothing due.",
+      doNext: "Do next: nothing.",
+      stale: "Nothing needs a new date.",
+      later: "Later and waiting: nothing.",
       recent: "No changes in the last 7 days.",
-      // ready to close
-      ready: "Nothing waits for you to close.",
     },
+    staleTitle: "Needs a new date ({n})",
+    showAll: "Show all ({n})",
+    showLess: "Show fewer",
+    viaProject: "via project",
+    locked: "Locked by a gate",
+    waitingOn: "Waiting on {reason}",
     // ready to close
-    ready: "Ready to close",
     signOff: "Sign-off",
     // /ready to close
     reached: "Reached",
@@ -792,6 +799,19 @@ export default {
     allProjects: "All projects",
   },
   // /my work
+  // review parts
+  review: {
+    showMore: "Show more",
+    showLess: "Show less",
+    copyCommand: "Copy command",
+    sendBack: "Send back…",
+    sendBackTitle: "Send back: {name}",
+    sendBackHint: "The work package goes back to Doing.",
+    sendBackSubmit: "Send back",
+    comment: "What is missing?",
+    sentBack: "Sent back.",
+  },
+  // /review parts
   // my work shell
   navWork: "My work",
   mwShell: {

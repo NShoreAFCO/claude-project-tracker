@@ -3231,25 +3231,91 @@ fieldset.rule-kind label.check {
 a.mw-link {
   text-decoration: none;
 }
-/* ready to close: the "Mark complete" button sits beside the row link */
-.mw-row.mw-ready {
+/* row buttons sit beside the row link; a review has its note, command and buttons below it */
+.mw-row.mw-acting {
   display: flex;
   align-items: center;
 }
-.mw-ready .mw-link {
+.mw-acting .mw-link {
   flex: 1 1 0;
   width: auto;
   min-width: 0;
 }
-.mw-ready .row-mark-done {
+.mw-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.mw-acting .mw-actions {
   flex: none;
   margin-right: 0.75rem;
 }
-/* /ready to close */
+.mw-review .review-note,
+.mw-review .review-cmd,
+.mw-review .mw-actions {
+  margin: 0 0.75rem 0.5rem;
+}
+.review-note {
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius);
+  background: var(--color-tint);
+}
+.review-note-body {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.review-note-body > :first-child {
+  margin-top: 0;
+}
+.review-note-body > :last-child {
+  margin-bottom: 0;
+}
+.review-note-body.folded {
+  max-height: 6em;
+  overflow: hidden;
+}
+.review-note-toggle[hidden] {
+  display: none;
+}
+.review-cmd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.review-cmd code {
+  flex: 1 1 14rem;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mw-list[hidden],
+.mw-row[hidden] {
+  display: none;
+}
+.mw-fold {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+.mw-fold::before {
+  content: "▸ " / "";
+}
+.mw-fold[aria-expanded="true"]::before {
+  content: "▾ " / "";
+}
+.mw-more {
+  margin-top: 0.4rem;
+}
 .mw-code,
 .mw-project,
 .mw-date,
-.mw-person {
+.mw-person,
+.mw-via,
+.mw-reason {
   font-size: 13px;
   color: var(--color-text-muted);
 }
