@@ -130,9 +130,9 @@ describe("overdue chip", () => {
 
     const work = myWorkSections({ gates: [], wps: rows, recent: [] }, { today: "2026-05-08" }) as FEl;
     const section = (key: string) => work.querySelectorAll("section.mw-section").find((s: FEl) => s.dataset.section === key)!;
-    expect(section("overdue").textContent).toContain("WP back");
-    expect(section("overdue").textContent).not.toContain("WP paused");
-    expect(section("blocked").textContent).toContain("WP paused");
+    expect(section("ask").textContent).toContain("WP back");
+    expect(section("ask").textContent).not.toContain("WP paused");
+    expect(section("later").textContent).toContain("WP paused");
     expect(chips(work)).toBe(1);
 
     expect(chips(viewResults("my_tasks", rows) as FEl)).toBe(1);

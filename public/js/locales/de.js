@@ -780,22 +780,29 @@ export default {
   // my work
   mw: {
     title: "Meine Arbeit",
+    check: "Wartet auf Ihre Prüfung",
     decisions: "Entscheidungen, die auf mich warten",
-    overdue: "Überfällig",
-    due14: "Fällig in 14 Tagen",
-    blocked: "Wartend oder blockiert",
+    ask: "Nachfragen",
+    doNext: "Als Nächstes",
+    stale: "Braucht einen neuen Termin",
+    later: "Später und wartend",
     recent: "Zuletzt geändert",
     empty: {
+      check: "Nichts wartet auf Ihre Prüfung.",
       decisions: "Keine Entscheidungen offen.",
-      overdue: "Nichts überfällig.",
-      due14: "Nichts in den nächsten 14 Tagen fällig.",
-      blocked: "Nichts wartend oder blockiert.",
+      ask: "Nachfragen: nichts fällig.",
+      doNext: "Als Nächstes: nichts.",
+      stale: "Nichts braucht einen neuen Termin.",
+      later: "Später und wartend: nichts.",
       recent: "Keine Änderungen in den letzten 7 Tagen.",
-      // ready to close
-      ready: "Nichts wartet auf Ihren Abschluss.",
     },
+    staleTitle: "Braucht einen neuen Termin ({n})",
+    showAll: "Alle anzeigen ({n})",
+    showLess: "Weniger anzeigen",
+    viaProject: "über das Projekt",
+    locked: "Durch ein Gate gesperrt",
+    waitingOn: "Wartet auf {reason}",
     // ready to close
-    ready: "Bereit zum Abschluss",
     signOff: "Abnahme",
     // /ready to close
     reached: "Erreicht",
@@ -805,6 +812,19 @@ export default {
     allProjects: "Alle Projekte",
   },
   // /my work
+  // review parts
+  review: {
+    showMore: "Mehr anzeigen",
+    showLess: "Weniger anzeigen",
+    copyCommand: "Befehl kopieren",
+    sendBack: "Zurückgeben…",
+    sendBackTitle: "Zurückgeben: {name}",
+    sendBackHint: "Das Arbeitspaket geht zurück auf „In Arbeit“.",
+    sendBackSubmit: "Zurückgeben",
+    comment: "Was fehlt?",
+    sentBack: "Zurückgegeben.",
+  },
+  // /review parts
   // my work shell
   navWork: "Meine Arbeit",
   mwShell: {
