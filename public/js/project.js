@@ -9,6 +9,7 @@ import { h, clear, openModal, statusChip, progressBar, copyText, toast, toastErr
 import { closureDialog } from "./closure.js";
 import { can, gate as roleGate, getMe } from "./access.js";
 import { statusPanel } from "./status-panel.js";
+import { pipFor } from "./my-pip.js";
 import { renderMarkdown } from "./markdown.js";
 import { sortTreeByCode } from "./order.js";
 import { catChip } from "./categories.js";
@@ -681,6 +682,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       dates,
       owner: personBadge(w.effective_owner, { inherited: !w.owner, label: w.owner ? t("fOwner") : t("inheritedOwner") }),
       progress: slider,
+      pip: pipFor(w, getMe()?.id ?? null, detail.project),
       below: [
         depLine("dep-on", t("fDependsOn"), deps.dependsOn, jumpTo),
         depLine("dep-by", t("neededBy"), deps.neededBy, jumpTo),

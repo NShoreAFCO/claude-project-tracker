@@ -239,6 +239,15 @@ describe("status panel in the project dialog", () => {
     expect(doc.getElementById("dep-wp-id-1.1")).not.toBeNull();
   });
 
+  it("a tree row gets its work pip: a ring on the folded parent, a dot on the item", async () => {
+    api.project.mockImplementation(async () => detail([wp("1", "doing", {}, [wp("1.1", "doing", { effective_owner: mine })])]));
+    await openProject("alpha", {});
+    expect(doc.getElementById("dep-wp-id-1")!.querySelectorAll(".tw-pip.below")).toHaveLength(1);
+    dispatch(doc, panel().querySelector("button.sp-entry")!, "click");
+    expect(doc.getElementById("dep-wp-id-1")!.querySelectorAll(".tw-pip")).toHaveLength(0);
+    expect(doc.getElementById("dep-wp-id-1.1")!.querySelectorAll(".tw-pip.own")).toHaveLength(1);
+  });
+
   it("origin, repository, command, folder and tags are folded under Details", async () => {
     await openProject("alpha", {});
     expect(doc.body.textContent).not.toContain("claude --resume s-1");
