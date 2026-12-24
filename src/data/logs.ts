@@ -300,11 +300,12 @@ export async function logProgress(
         .prepare(
           `UPDATE workpackage SET progress = ?, status = CASE WHEN ? >= 100 AND status != 'review' THEN 'done' WHEN status = 'todo' THEN 'doing' ELSE status END,
             blocked_since = CASE WHEN ? >= 100 THEN NULL ELSE blocked_since END, waiting_reason = CASE WHEN ? >= 100 THEN NULL ELSE waiting_reason END,
+            waiting_until = CASE WHEN ? >= 100 THEN NULL ELSE waiting_until END,
             verified_by = CASE WHEN ${verify} THEN ? ELSE verified_by END, verified_at = CASE WHEN ${verify} THEN ? ELSE verified_at END,
             actual_start = COALESCE(actual_start, ?), actual_end = CASE WHEN ? >= 100 AND status NOT IN ('done', 'review') THEN ? ELSE actual_end END,
             version = version + 1, updated_at = ?${act.sql} WHERE id = ?`,
         )
-        .bind(progress, progress, progress, progress, progress, verifier, progress, ts, today, progress, today, ts, ...act.params, plog.id),
+        .bind(progress, progress, progress, progress, progress, progress, verifier, progress, ts, today, progress, today, ts, ...act.params, plog.id),
     );
   } else if (plog && plog.status === "todo" && nextStatus === "doing") {
     stmts.push(

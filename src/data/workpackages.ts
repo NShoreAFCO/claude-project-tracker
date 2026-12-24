@@ -404,8 +404,6 @@ function normalise(input: Record<string, unknown>): Partial<Record<WpField, unkn
       case "waiting_until":
         if (v === "") v = null;
         if (v !== null && (typeof v !== "string" || !isDay(v))) throw new ValidationError("waiting_until must be YYYY-MM-DD");
-        // Its rule (only while waiting, today or later) does not exist yet, so no date is stored.
-        if (v !== null) throw new ValidationError("waiting_until cannot be set yet");
         break;
       case "start_date":
       case "end_date":

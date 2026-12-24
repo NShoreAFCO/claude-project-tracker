@@ -625,7 +625,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
 
     const dates =
       w.start_date || w.end_date
-        ? h("span.meta", `${fmtDate(w.start_date)} – ${fmtDate(w.end_date)}`, " ", lateChip(lateness(w.end_date, w.status)))
+        ? h("span.meta", `${fmtDate(w.start_date)} – ${fmtDate(w.end_date)}`, " ", lateChip(lateness(w.end_date, w.status, undefined, { until: w.waiting_until })))
         : null;
     const lockingMilestone = w.locked ? lockingGate(w, detail.milestones, detail.workpackages) : null;
     const name = lockingMilestone?.title || "";
@@ -695,7 +695,11 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
         schedMeta.length ? h("div.meta", schedMeta) : null,
         issueList(w, titleOf),
         w.blocked_by ? h("div.blocked", `${t("blockedBy")}: `, blockedLabel(w.blocked_by), blockedAge(w)) : null,
-        w.waiting_reason ? h("div.blocked", `${t("fWaitingReason")}: ${w.waiting_reason}`) : null,
+        w.waiting_until
+          ? h("div.blocked", t(w.waiting_reason ? "waitingOnUntil" : "waitingUntil", { reason: w.waiting_reason, date: fmtDate(w.waiting_until) }))
+          : w.waiting_reason
+            ? h("div.blocked", `${t("fWaitingReason")}: ${w.waiting_reason}`)
+            : null,
         w.drop_reason ? h("div.blocked", `${t("fDropReason")}: ${w.drop_reason}`) : null,
       ].filter(Boolean),
     });

@@ -137,7 +137,7 @@ const wpFields = {
   blocked_by: optionalText("wp:<id>, ms:<id>, ext:<reason> or free text."),
   blocked_since: optionalDate("Default today on status blocked."),
   waiting_reason: optionalText(),
-  waiting_until: optionalDate("Check-back date."),
+  waiting_until: optionalDate("Check-back date, today or later; status waiting only."),
   reviewer: optionalText("Id, email or exact name."),
   review_check_md: optionalText("What the reviewer checks."),
   review_command: optionalText("One line to copy."),
