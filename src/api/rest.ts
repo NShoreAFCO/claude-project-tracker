@@ -26,7 +26,7 @@ import { omitInternal, redactEvents } from "../data/internal";
 import { moveWorkpackages } from "../data/rules";
 import { ConflictError, ForbiddenError, ValidationError } from "../data/util";
 import { getDashboardPrefs, openGates, putDashboardPrefs } from "../data/mydash";
-import { readyToClose, recentForMe } from "../data/mywork";
+import { readyToClose, recentForMe, reviewsForMe } from "../data/mywork";
 import { handleUpload } from "./upload";
 import pkg from "../../package.json";
 import { userCaller } from "../auth/caller";
@@ -230,6 +230,11 @@ route("GET", "/api/workpackages/ready", async ({ db, url, by }) =>
   }),
 );
 // ---- /ready to close
+
+// ---- waiting for my check (viewers and personless callers: none)
+route("GET", "/api/workpackages/reviews", async ({ db, url, by }) =>
+  reviewsForMe(db, by, { project_id: url.searchParams.get("project_id") || undefined }),
+);
 
 // ---- work packages
 route("GET", "/api/workpackages", async ({ db, url, by }) => listWorkpackagesOut(db, reqStr(url.searchParams.get("project_id"), "project_id"), by));
