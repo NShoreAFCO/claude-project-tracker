@@ -47,7 +47,7 @@ describe("MCP server", () => {
     expect(r.result.instructions.length).toBeLessThanOrEqual(1000);
   });
 
-  it("lists all 30 tools", async () => {
+  it("lists all 32 tools", async () => {
     const r = await rpc("tools/list");
     const names = r.result.tools.map((t: { name: string }) => t.name).sort();
     expect(names).toEqual(
@@ -65,6 +65,7 @@ describe("MCP server", () => {
         "get_project",
         "link_branch",
         "list_context",
+        "list_my_workpackages",
         "list_persons",
         "list_projects",
         "list_risks",

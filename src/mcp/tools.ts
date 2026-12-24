@@ -20,7 +20,8 @@ import { moveWorkpackages } from "../data/rules";
 import { HUMAN_DEFAULT, PROJECT_CATEGORIES, WP_CATEGORIES } from "../data/categories";
 import { ConflictError, NotFoundError, ValidationError, utf8Bytes } from "../data/util";
 import { listPersons, upsertPerson } from "../data/persons";
-import { summary as portfolioSummary } from "../data/portfolio";
+import { myOpenLeaves, summary as portfolioSummary } from "../data/portfolio";
+import { compactResult } from "./compact";
 import type { PersonRow } from "../types";
 import { POLICY } from "../policy";
 import { VERIFICATIONS } from "../data/rules";
@@ -1066,6 +1067,22 @@ export function registerTools(reg: Reg): void {
       readOnly: true,
     },
     async (_args, tc) => portfolioSummary(tc.db, new Date().toISOString().slice(0, 10)),
+  );
+
+  reg(
+    "list_my_workpackages",
+    {
+      title: "List my workpackages",
+      description:
+        "Open work packages of the logged-in person across open projects, without parents, nearest end date first: assigned to them, or unassigned in a project they own.",
+      inputSchema: z.object({
+        assigned_only: z.boolean().optional().describe("Only those assigned to the person."),
+        project_id: z.string().optional(),
+      }),
+      readOnly: true,
+    },
+    // A string skips the wrapper's compaction, which would drop an empty list: `workpackages` must always be there.
+    async (args, tc) => JSON.stringify({ workpackages: compactResult(await myOpenLeaves(tc.db, tc.by.personId, args)) }),
   );
 
   reg(
