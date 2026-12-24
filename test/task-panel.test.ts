@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatch, FEl, installFakeDom, type FDoc } from "./fake-dom";
 
-const api = vi.hoisted(() => ({ project: vi.fn(), persons: vi.fn(async () => []), events: vi.fn(async () => []) }));
+const api = vi.hoisted(() => ({ project: vi.fn(), persons: vi.fn(async () => []), events: vi.fn(async () => []), sendBack: vi.fn() }));
 vi.mock("../public/js/api.js", async (orig) => ({ ...(await orig<object>()), api }));
 vi.mock("../public/js/access.js", async (orig) => ({ ...(await orig<object>()), can: () => true, gate: (el: unknown) => el }));
 const ctx = vi.hoisted(() => ({ renderContextPanel: vi.fn(), openDocViewer: vi.fn() }));
@@ -303,6 +303,52 @@ describe("task panel in the project dialog", () => {
     await settled();
     dispatch(doc, doc.querySelectorAll("button.fold-toggle")[0], "click"); // stands in for that render
     expect(doc.activeElement).toBe(name("a"));
+  });
+
+  const inReview = () => ({
+    ...detail(),
+    workpackages: [wp("r", "WP3", "Check me", { status: "review", version: 2, progress: 30, review_check_md: "Look at **this**", review_command: "run it" })],
+  });
+
+  it("a work package in review shows the note once, the command, Mark complete and Send back", async () => {
+    api.project.mockImplementation(async () => inReview());
+    await open();
+    dispatch(doc, name("r"), "click");
+    const p = panel("r");
+    expect(p.querySelectorAll("div.md")).toHaveLength(1);
+    const actions = p.querySelector(".review-actions")!;
+    expect(actions.querySelector("code")!.textContent).toBe("run it");
+    expect(actions.querySelector(".review-buttons")!.querySelectorAll("button").map((b) => b.textContent)).toEqual(["Mark complete", "Send back…"]);
+    // at 30 % too, and not a second time in the footer
+    expect(p.querySelectorAll("button.row-mark-done")).toHaveLength(1);
+    expect(p.querySelector(".wp-panel-actions")!.textContent).toBe("Edit");
+    dispatch(doc, actions.querySelector("button.row-mark-done")!, "click");
+    expect(forms.markCompleteDialog).toHaveBeenCalledWith("alpha", expect.objectContaining({ id: "r", version: 2 }));
+    expect(isOpen("r")).toBe(false);
+  });
+
+  it("Send back closes the panel and the reload puts the focus back on the name", async () => {
+    api.project.mockImplementation(async () => inReview());
+    api.sendBack.mockResolvedValue({});
+    vi.stubGlobal("window", { addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => true, matchMedia: () => ({ matches: false }) });
+    // the form dialog focuses its first field by a selector list, which fake-dom does not parse
+    const query = FEl.prototype.querySelector;
+    vi.spyOn(FEl.prototype, "querySelector").mockImplementation(function (this: FEl, sel: string) {
+      return (sel.includes(",") ? null : query.call(this, sel)) as FEl;
+    });
+    await open();
+    dispatch(doc, name("r"), "click");
+    dispatch(doc, panel("r").querySelector("button.row-send-back")!, "click");
+    expect(isOpen("r")).toBe(false);
+    const dialog = doc.body.querySelectorAll("dialog")[1];
+    dialog.querySelector("textarea")!.value = "one part is missing";
+    dispatch(doc, dialog.querySelector("form")!, "submit");
+    await settled();
+    await settled();
+    expect(api.sendBack).toHaveBeenCalledWith("r", "one part is missing", 2);
+    dispatch(doc, doc.querySelectorAll("button.fold-toggle")[0], "click"); // stands in for the reload render
+    expect(doc.activeElement).toBe(name("r"));
+    vi.restoreAllMocks();
   });
 
   it("a render closes an open panel", async () => {

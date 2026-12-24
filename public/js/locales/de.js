@@ -800,6 +800,7 @@ export default {
     staleTitle: "Braucht einen neuen Termin ({n})",
     showAll: "Alle anzeigen ({n})",
     showLess: "Weniger anzeigen",
+    newDate: "Neuer Termin",
     viaProject: "über das Projekt",
     locked: "Durch ein Gate gesperrt",
     waitingOn: "Wartet auf {reason}",

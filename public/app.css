@@ -3255,6 +3255,16 @@ a.mw-link {
 .mw-review .mw-actions {
   margin: 0 0.75rem 0.5rem;
 }
+/* review actions in the task panel */
+.review-actions {
+  margin-top: 8px;
+}
+.review-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
 .review-note {
   padding: 0.5rem 0.75rem;
   border-radius: var(--radius);

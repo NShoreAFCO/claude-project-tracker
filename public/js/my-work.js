@@ -3,8 +3,11 @@ import { t, fmtDate, fmtDateTime } from "./i18n.js";
 import { lateness, lateChip } from "./lateness.js";
 import { compareCode } from "./order.js";
 import { wpHash, msHash, projectLink } from "./links.js";
-import { markCompleteDialog } from "./forms.js";
-import { reviewNote, reviewCommand, sendBackDialog } from "./review-ui.js";
+import { can } from "./access.js";
+import { changed } from "./forms.js";
+import { reviewNote, reviewCommand, reviewButtons } from "./review-ui.js";
+import { rescheduleDialog } from "./reschedule-dialog.js";
+import { waitingText } from "./task-panel.js";
 
 export const SECTIONS = ["check", "decisions", "ask", "doNext", "stale", "later", "recent"];
 
@@ -115,28 +118,76 @@ const decisionRow = (gate) =>
     ),
   );
 
-const button = (cls, label, onClick) =>
-  h(`button.btn.small.${cls}`, { type: "button", on: { click: onClick } }, label);
+// Keyboard focus: a row action removes its button, and the page is drawn anew. What is remembered here says where the
+// focus goes then (restoreRowFocus).
+let pending = null;
 
-/** The buttons of one row. A button for another section ("New date" for ask, doNext, stale) goes here. */
+const rowsOf = (section) => [...section.querySelectorAll("li.mw-row")];
+const toggleOf = (section) => section.querySelector("button.mw-fold") ?? section.querySelector("button.mw-more");
+
+function rememberRow(button) {
+  const row = button.closest("li.mw-row");
+  const section = row.closest("section.mw-section");
+  const rows = rowsOf(section);
+  const at = rows.indexOf(row);
+  const mine = {
+    id: row.dataset.wp,
+    section: section.dataset.section,
+    open: toggleOf(section)?.getAttribute("aria-expanded") === "true",
+    // the rows below, then the ones above: where the focus goes when this row has left the section
+    near: [...rows.slice(at + 1), ...rows.slice(0, at).reverse()].map((r) => r.dataset.wp),
+  };
+  pending = mine;
+  return (result) => {
+    if (!result && pending === mine) pending = null;
+  };
+}
+
+/** The section that was unfolded when an action was taken, else null. */
+export const openedSection = () => (pending?.open ? pending.section : null);
+
+/** True between a row action and the redraw that follows it. */
+export const rowFocusPending = () => pending !== null;
+
+/**
+ * After a redraw: focus the row of the action if it stayed in its section, else its neighbour there, else the row
+ * wherever it went, else `fallback`. Does nothing when no row action was taken.
+ */
+export function restoreRowFocus(root, fallback) {
+  const was = pending;
+  pending = null;
+  if (!was) return;
+  const sections = [...root.querySelectorAll("section.mw-section")];
+  const visible = (row) => !row.hidden && !row.parentElement.hidden;
+  const find = (rows, id) => rows.find((r) => r.dataset.wp === id && visible(r));
+  const home = sections.filter((s) => s.dataset.section === was.section).flatMap(rowsOf);
+  const row = [was.id, ...was.near].map((id) => find(home, id)).find(Boolean) ?? find(sections.flatMap(rowsOf), was.id);
+  (row?.querySelector("a.mw-link") ?? fallback)?.focus();
+}
+
+const before = (event) => rememberRow(event.currentTarget);
+
+/** The buttons of one row. "New date" needs write; so does closing and sending back. */
 export function rowActionsFor(section, wp) {
-  if (section !== "check") return [];
-  const review = wp.status === "review";
-  return [
-    !review || wp.can_complete
-      ? button("secondary.row-mark-done", t("markComplete"), () => markCompleteDialog(wp.project_id, wp))
-      : null,
-    review ? button("ghost.row-send-back", t("review.sendBack"), () => sendBackDialog(wp.project_id, wp)) : null,
-  ].filter(Boolean);
+  if (section === "check") {
+    const sign = wp.verification === "sign_off" ? "verify_sign_off" : "write";
+    const canComplete = wp.status !== "review" || (!!wp.can_complete && can(sign));
+    return reviewButtons(wp.project_id, wp, { canComplete, before });
+  }
+  if (!["ask", "doNext", "stale"].includes(section) || !can("write")) return [];
+  const click = (event) => {
+    const after = before(event);
+    rescheduleDialog(wp.project_id, wp).then((result) => {
+      after(result);
+      if (result) changed(wp.project_id);
+    });
+  };
+  return [h("button.btn.small.secondary.row-new-date", { type: "button", on: { click } }, t("mw.newDate"))];
 }
 
 // why a row is not to be worked on now
 const reason = (wp) => {
-  if (wp.status === "waiting" && wp.waiting_until)
-    return t(wp.waiting_reason ? "waitingOnUntil" : "waitingUntil", {
-      reason: wp.waiting_reason,
-      date: fmtDate(wp.waiting_until),
-    });
+  if (wp.status === "waiting" && wp.waiting_until) return waitingText(wp);
   if (wp.status === "waiting" && wp.waiting_reason) return t("mw.waitingOn", { reason: wp.waiting_reason });
   return wp.locked ? t("mw.locked") : null;
 };
@@ -162,7 +213,7 @@ const workPackageRow = (section) => (wp) => {
   const actions = rowActionsFor(section, wp);
   return h(
     "li.mw-row",
-    { class: actions.length ? "mw-acting" : "", dataset: { project: wp.project_id } },
+    { class: actions.length ? "mw-acting" : "", dataset: { project: wp.project_id, wp: wp.id } },
     wpLink(wp, true),
     actions.length ? h("div.mw-actions", actions) : null,
   );
@@ -173,7 +224,7 @@ const checkRow = (wp) => {
   const review = wp.status === "review";
   return h(
     "li.mw-row",
-    { class: review ? "mw-review" : "mw-acting mw-ready", dataset: { project: wp.project_id } },
+    { class: review ? "mw-review" : "mw-acting mw-ready", dataset: { project: wp.project_id, wp: wp.id } },
     wpLink(wp, review),
     review ? reviewNote(wp.review_check_md) : null,
     review ? reviewCommand(wp.review_command) : null,
@@ -195,9 +246,8 @@ const recentRow = (event) =>
   );
 
 // a folded or partly shown list: the button says whether it is open
-const toggleButton = (cls, label, apply) => {
-  let open = false;
-  const el = h(`button.${cls}`, { type: "button", "aria-expanded": "false" }, label(open));
+const toggleButton = (cls, label, apply, open = false) => {
+  const el = h(`button.${cls}`, { type: "button", "aria-expanded": String(open) }, label(open));
   apply(open);
   el.addEventListener("click", () => {
     open = !open;
@@ -208,7 +258,7 @@ const toggleButton = (cls, label, apply) => {
   return el;
 };
 
-const renderSection = (key, rows, error) => {
+const renderSection = (key, rows, error, opened) => {
   const section = (...children) => h("section.mw-section", { dataset: { section: key } }, ...children);
   const failed = error ? h("p.mydash-error", t("mydLoadFailed", { error })) : null;
   // an empty section is one muted line, without a heading
@@ -220,6 +270,7 @@ const renderSection = (key, rows, error) => {
       "mw-fold",
       () => t("mw.staleTitle", { n: rows.length }),
       (open) => (list.hidden = !open),
+      opened,
     );
     return section(h("h3", fold), list);
   }
@@ -229,6 +280,7 @@ const renderSection = (key, rows, error) => {
           "linkbtn.mw-more",
           (open) => (open ? t("mw.showLess") : t("mw.showAll", { n: rows.length })),
           (open) => rows.slice(NEXT_LIMIT).forEach((item) => (item.hidden = !open)),
+          opened,
         )
       : null;
   return section(h("h3", t(`mw.${key}`), h("span.mw-count", String(rows.length))), failed, list, more);
@@ -237,10 +289,10 @@ const renderSection = (key, rows, error) => {
 /**
  * @param {{ gates: object[], reviews?: object[], ready?: object[], wps: object[], recent: object[],
  *   reviewsError?: string, recentError?: string }} data
- * @param {{ today: string }} opts
+ * @param {{ today: string, opened?: string | null }} opts opened: the section to draw unfolded
  * @returns {HTMLElement} div.my-work with one section.mw-section per SECTIONS entry, in that order
  */
-export function myWorkSections(data, { today }) {
+export function myWorkSections(data, { today, opened = null }) {
   const work = workSections(data, today);
 
   const decisions = [...(data?.gates ?? [])].sort(
@@ -268,6 +320,6 @@ export function myWorkSections(data, { today }) {
 
   return h(
     "div.my-work",
-    SECTIONS.map((key) => renderSection(key, rows[key], errors[key])),
+    SECTIONS.map((key) => renderSection(key, rows[key], errors[key], key === opened)),
   );
 }

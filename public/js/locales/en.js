@@ -787,6 +787,7 @@ export default {
     staleTitle: "Needs a new date ({n})",
     showAll: "Show all ({n})",
     showLess: "Show fewer",
+    newDate: "New date",
     viaProject: "via project",
     locked: "Locked by a gate",
     waitingOn: "Waiting on {reason}",

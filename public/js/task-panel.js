@@ -22,6 +22,10 @@ export function panelPlacement({ btn, vw, vh }) {
   return up ? { left, width, up, bottom: vh - btn.top + GAP, maxHeight } : { left, width, up, top: btn.bottom + GAP, maxHeight };
 }
 
+/** "Waiting on <reason> until <date>" for a check-back date; only for a work package that has one. */
+export const waitingText = (w) =>
+  t(w.waiting_reason ? "waitingOnUntil" : "waitingUntil", { reason: w.waiting_reason, date: fmtDate(w.waiting_until) });
+
 /**
  * Content of a panel in the fixed order: header, to check or waiting, description, criteria, deliverable, verification,
  * docs, actions. `reviewActions` is a node shown at the end of "To check", only while the status is review.
@@ -38,9 +42,7 @@ export function panelParts(w, { titleId, md, status, verified = "", docs = [], o
           reviewActions,
         )
       : null;
-  const until = w.waiting_until
-    ? t(w.waiting_reason ? "waitingOnUntil" : "waitingUntil", { reason: w.waiting_reason, date: fmtDate(w.waiting_until) })
-    : w.waiting_reason;
+  const until = w.waiting_until ? waitingText(w) : w.waiting_reason;
   const waiting = w.status === "waiting" && until ? section("status.waiting", h("p", until)) : null;
   return {
     head: h(
