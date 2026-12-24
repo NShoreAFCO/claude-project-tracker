@@ -2,30 +2,18 @@ import { h, statusChip, personBadge, progressBar } from "./dom.js";
 import { t, fmtDate, fmtDateTime } from "./i18n.js";
 import { lateness, lateChip } from "./lateness.js";
 import { healthChip, healthLine } from "./health.js";
-import { catDot } from "./categories.js";
+import { catDot, catLabel, knownCategory } from "./categories.js";
 
 export const LIST_COLUMNS = ["health", "project", "status", "target", "next", "progress", "owner", "wps", "activity"];
 
 const cell = (...children) => h("td", ...children);
 
-function wpCounts(counts = {}) {
-  const open = counts.open ?? 0;
-  const inProgress = counts.in_progress ?? 0;
-  const waitingBlocked = counts.waiting_blocked ?? 0;
-  const done = counts.done ?? 0;
+const WP_COUNT_KEYS = ["open", "in_progress", "in_review", "waiting_blocked", "done"];
 
-  return h(
-    "span.wp-counts",
-    {
-      title: [
-        t("list.wp.open", { n: open }),
-        t("list.wp.in_progress", { n: inProgress }),
-        t("list.wp.waiting_blocked", { n: waitingBlocked }),
-        t("list.wp.done", { n: done }),
-      ].join(" / "),
-    },
-    `${open} / ${inProgress} / ${waitingBlocked} / ${done}`,
-  );
+/** "3 open · 2 doing · 9 done": zeros are left out, a missing count is zero. */
+function wpCounts(counts = {}) {
+  const words = WP_COUNT_KEYS.filter((key) => counts[key]).map((key) => t(`list.wp.${key}`, { n: counts[key] }));
+  return h("span.wp-counts", words.length ? words.join(" · ") : t("none"));
 }
 
 function projectRow(project, persons, onOpen) {
@@ -44,16 +32,11 @@ function projectRow(project, persons, onOpen) {
     project.title,
   );
 
-  const reason = healthLine(project.health);
-  // the reason is ellipsised in list mode; the title keeps the full text readable
-  if (reason) reason.setAttribute("title", reason.textContent);
+  const category = knownCategory("p", project.category);
   const projectCell = cell(
-    h(
-      "div.list-project",
-      catDot("p", project.category),
-      title,
-    ),
-    reason,
+    h("div.list-project", title),
+    h("div.list-cat", catDot("p", category), catLabel("p", category)),
+    healthLine(project.health),
   );
 
   const targetInfo = lateness(project.target_date, project.status === "active" ? "open" : "done");
@@ -84,7 +67,7 @@ function projectRow(project, persons, onOpen) {
       : cell(t("none")),
     cell(progressBar(project.progress)),
     cell(owner),
-    h("td.num", wpCounts(project.wp_counts)),
+    cell(wpCounts(project.wp_counts)),
     cell(fmtDateTime(project.last_activity)),
   );
 }

@@ -106,7 +106,24 @@ describe("list view", () => {
     expect(healthCell.textContent).toBe("");
   });
 
-  it("gives the health reason a title and shows the same empty state for missing target and milestone", () => {
+  it("words the work package counts, leaving out zeros, with and without in_review", () => {
+    const table = render([
+      project("a", { wp_counts: { open: 3, in_progress: 2, in_review: 1, waiting_blocked: 1, done: 9 } }),
+      project("b", { wp_counts: { open: 0, in_progress: 2, waiting_blocked: 0, done: 4 } }),
+      project("c", { wp_counts: { open: 0, in_progress: 0, waiting_blocked: 0, done: 0 } }),
+    ]);
+    const cells = table.querySelectorAll(".wp-counts").map((x) => x.textContent);
+    expect(cells).toEqual(["3 open · 2 doing · 1 review · 1 waiting · 9 done", "2 doing · 4 done", t("none")]);
+  });
+
+  it("names the category next to its dot", () => {
+    const row = render([project("a")]).querySelector("tr.list-row")!;
+    const cat = row.querySelector(".list-cat")!;
+    expect(cat.querySelector(".cat-dot")).not.toBeNull();
+    expect(cat.textContent).toBe(t("noCategory"));
+  });
+
+  it("shows the full health reason without a title and the same empty state for missing target and milestone", () => {
     const table = render([
       project("r", {
         health: { state: "on_hold", reasons: [{ kind: "on_hold" }] },
@@ -118,7 +135,7 @@ describe("list view", () => {
     const reason = row.querySelector(".health-reason");
 
     expect(reason).not.toBeNull();
-    expect(reason!.getAttribute("title")).toBe(reason!.textContent);
+    expect(reason!.getAttribute("title")).toBeFalsy();
     expect(row.children[3].textContent).toBe(t("none"));
     expect(row.children[4].textContent).toBe(t("none"));
   });

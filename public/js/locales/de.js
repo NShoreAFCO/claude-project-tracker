@@ -868,7 +868,7 @@ export default {
       wps: "Arbeitspakete",
       activity: "Letzte Aktivität",
     },
-    wp: { open: "{n} offen", in_progress: "{n} in Arbeit", waiting_blocked: "{n} wartend oder blockiert", done: "{n} erledigt" },
+    wp: { open: "{n} offen", in_progress: "{n} in Arbeit", in_review: "{n} in Prüfung", waiting_blocked: "{n} wartend", done: "{n} erledigt" },
     empty: "Keine Projekte entsprechen den Filtern.",
     view: "Ansicht",
     cards: "Karten",

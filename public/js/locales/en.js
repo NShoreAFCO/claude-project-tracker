@@ -855,7 +855,7 @@ export default {
       wps: "Work packages",
       activity: "Last activity",
     },
-    wp: { open: "{n} open", in_progress: "{n} in progress", waiting_blocked: "{n} waiting or blocked", done: "{n} done" },
+    wp: { open: "{n} open", in_progress: "{n} doing", in_review: "{n} review", waiting_blocked: "{n} waiting", done: "{n} done" },
     empty: "No projects match the filters.",
     view: "View",
     cards: "Cards",
