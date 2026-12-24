@@ -956,4 +956,18 @@ export default {
     checkBackPast: "Das Datum zum Nachfragen muss heute oder später sein.",
   },
   // /new date dialog
+  // status panel
+  projectDetails: "Details",
+  statusPanel: {
+    label: "Projektstand",
+    now: "Jetzt",
+    waiting: "Wartet auf Sie",
+    next: "Als Nächstes",
+    finished: "Kürzlich erledigt",
+    nothingWaiting: "Nichts wartet auf Sie",
+    more: "+{n} weitere",
+    gate: "Gate: {name}",
+    tag: { check: "prüfen", ask: "nachfragen" },
+  },
+  // /status panel
 };

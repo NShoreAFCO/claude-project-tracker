@@ -529,3 +529,14 @@ Optional. It runs only when both `AUDIT_REPO` and `AUDIT_GITHUB_TOKEN` are set. 
   - Not moved: done or dropped, gate-locked, a start or end date missing, on or behind a dependency cycle. A not-moved item passes nothing on. Notes list a parent that ends before its child and an unreached milestone or gate due before a required item ends; they change nothing.
   - Write (`dry_run: false`, `versions` of the preview required): planned again from fresh rows; a named row at another version or another set of moves gives `409` and stores nothing. One batch: version and schedule guards, one update and event per row, schedule recompute (a strict project may refuse with `SCHEDULE_STRICT`). `cascade: true` writes all moves, otherwise only the item. The answer adds `written` (ids).
   - `409` `WP_NOT_OPEN` for a done or dropped item, `PROJECT_CLOSED` for a closed project, `404` for one in the trash.
+
+## 27. Project page: status at a glance
+
+- **Panel.** The Overview opens with the health chip, all health reasons and the progress bar with plan mark, then four lists built from the loaded project detail (no extra request). The dialog heading shows the health chip only on the other tabs.
+  - **Now:** work packages without sub-work packages in `doing`, by end date (none last), then code.
+  - **Waiting on you:** reviews where the person is the reviewer (without one: the project's owner and decision maker; editor or above, open project), reached gates without a decision when the person is the decision maker, and own items (`effective_owner.person_id`) in `waiting` with `waiting_until` today or earlier. Otherwise, or without a person: "Nothing waiting on you".
+  - **Next:** `todo` work packages without sub-work packages that are not locked, by start date (none last), then code.
+  - **Finished lately:** work packages without sub-work packages done in the last 14 days (`actual_end`), newest first.
+  - Each list shows 4 entries and "+n more", which unfolds in place. An entry jumps to its row.
+  - Four columns; two when the dialog is narrower than 900 px, one below 560 px.
+- **Details.** Origin, repository, tags, baseline, resume command and folder sit in a folded block; repository, command and folder stay limited to editors and above.

@@ -3458,3 +3458,66 @@ a.mw-link {
   white-space: nowrap;
   max-width: 100%;
 }
+
+/* status panel */
+.status-panel {
+  container: status-panel / inline-size;
+  margin-bottom: 0.8rem;
+}
+.sp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+}
+.sp-reason {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sp-head .progress-row {
+  flex: 1 1 220px;
+}
+.sp-cols {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+.sp-col h3 {
+  margin: 0.8rem 0 0.3rem;
+  font-size: 1rem;
+}
+.sp-col ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sp-col li {
+  padding: 0.15rem 0;
+}
+.sp-col .sp-entry {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.sp-code {
+  font-family: monospace;
+}
+.sp-tag {
+  font-size: 0.8em;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 0 0.3em;
+  white-space: nowrap;
+}
+/* dialog under 900 px and under 560 px; the panel is 2rem narrower than the dialog */
+@container status-panel (max-width: 867px) {
+  .sp-cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container status-panel (max-width: 527px) {
+  .sp-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* /status panel */
