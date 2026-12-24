@@ -1,5 +1,6 @@
 import { t, fmtDate } from "./i18n.js";
 import { parseIssues, issueText, slipText } from "./schedule-ui.js";
+import { lateness } from "./lateness.js";
 
 /** Return dependency edge keys that are in conflict. */
 export function issueEdgeKeys(issues) {
@@ -130,7 +131,11 @@ export function barParts(wp, today) {
     parts.solid = { from: actualFrom, to: actualTo };
   } else if (hasStart) {
     if (actualFrom < planned.to) parts.actual = { from: actualFrom, to: Math.min(actualTo, planned.to) };
-    if (actualTo > planned.to) {
+    // paused work (lateness.js) is not late, so it gets no overdue outline
+    const now = new Date(todayDay * DAY_MS);
+    const paused =
+      lateness(wp.end_date, wp.status, now).late && !lateness(wp.end_date, wp.status, now, { until: wp.waiting_until }).late;
+    if (actualTo > planned.to && !paused) {
       parts.overdue = { from: Math.max(actualFrom, planned.to), to: actualTo, closed: hasEnd };
     }
   } else if (hasEnd) {

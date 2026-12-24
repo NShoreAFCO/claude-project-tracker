@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.9.0 — 2026-12-24 (my tasks: review, check-back dates, new dates)
+
+**Migration 0009: run `npm run backup`, then `npm run db:migrate:remote`, before `npm run deploy`.** Deployed without it, every new work package fails. One new MCP tool and new work package fields: reconnect MCP clients afterwards and reload open dashboard tabs. No breaking change.
+
+### Added
+- Status "Needs review" (`review`): the work is finished and a person has to check it. It takes a note on what to check, an optional command to copy and a reviewer. The reviewer marks the item complete or sends it back with a comment. The comment is shown in the item's panel until the next review, and stays in the history.
+- Waiting work can have a check-back date (`waiting_until`). Until that day it is paused and does not count as late.
+- My work has new sections: Waiting for your check, Decisions, Ask again, Do next, Needs a new date, Later and waiting, Recently changed.
+- New date: moves an item and, if you want, the work that depends on it, after a preview of what moves, what doesn't and why.
+- MCP tool `list_my_workpackages`: the signed-in person's open work packages in one call (#98). There are now 32 tools.
+- `upsert_workpackage` and `apply_changes` take `reviewer`, `review_check_md`, `review_command` and `waiting_until`.
+- New REST routes: `GET /api/workpackages/reviews`, `POST /api/workpackages/:id/send-back`, `POST /api/workpackages/:id/reschedule`. `GET /api/projects/:id` returns `sent_back`, the open review comments.
+- New refusals (409): `REVIEW_NEEDS_OPEN`, `NOT_IN_REVIEW`, `WP_NOT_OPEN`. A review without a note is refused with 400 (`REVIEW_NOTE_MISSING`). New warning: `REVIEWER_MISSING`.
+
+### Changed
+- My work shows your own work and unassigned work in your projects by default. An earlier choice of scope is not carried over.
+- Owners and sponsors given as initials are matched to people. When nobody or more than one person fits, the write returns the warning `OWNER_NOT_FOUND` or `OWNER_AMBIGUOUS`. A newly entered short text that is someone's initials, such as "IT", becomes that person. Text owners already stored stay as they are.
+- `wp_counts` has `in_review`, and project cards show five counts.
+
+### Fixed
+- Moving work packages to a follow-up project applies in full or not at all. Before, a refused move by an agent could leave a parent with a wrong status.
+- A version conflict on a work package with a code offers to reload or overwrite again.
+
+### Good to know
+- `review_command` is only shown and copied, never run. Viewers don't see it, and events, reports and the snapshot export leave it out.
+- Going back to v0.8.x needs preparation: see `docs/UPDATING.md`.
+
+Upgrade: `git fetch upstream && git merge upstream/main`, then `npm install`, `npm test`, `npm run check`, `npm run backup`, `npm run db:migrate:remote`, `npm run deploy`.
+
 ## v0.8.4 — 2026-12-24 (dependency security update)
 
 Security update of dependencies. No code, schema or MCP changes. No migration. `npm audit` reports 0 vulnerabilities (was 2: 1 critical, 1 low).

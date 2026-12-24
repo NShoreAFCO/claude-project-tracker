@@ -1,6 +1,6 @@
 // Task panel: the work package name opens a floating panel with the detail (description, criteria, docs, actions).
 // One panel at a time, in the top layer (popover) like the row menus; a bottom sheet on narrow screens (CSS).
-import { t } from "./i18n.js";
+import { t, fmtDate } from "./i18n.js";
 import { h } from "./dom.js";
 
 const GAP = 4; // between the name button and the panel
@@ -22,10 +22,32 @@ export function panelPlacement({ btn, vw, vh }) {
   return up ? { left, width, up, bottom: vh - btn.top + GAP, maxHeight } : { left, width, up, top: btn.bottom + GAP, maxHeight };
 }
 
-/** Content of a panel in the fixed order: header, description, criteria, deliverable, verification, docs, actions. */
-export function panelParts(w, { titleId, md, status, verified = "", docs = [], onOpenDoc, actions = [], onClose }) {
+/** "Waiting on <reason> until <date>" for a check-back date; only for a work package that has one. */
+export const waitingText = (w) =>
+  t(w.waiting_reason ? "waitingOnUntil" : "waitingUntil", { reason: w.waiting_reason, date: fmtDate(w.waiting_until) });
+
+/**
+ * Content of a panel in the fixed order: header, sent back, to check or waiting, description, criteria, deliverable, verification,
+ * docs, actions. `reviewActions` is a node shown at the end of "To check", only while the status is review.
+ * `sentBack` is the reviewer's open comment `{ comment, by, at }`.
+ */
+export function panelParts(w, { titleId, md, status, verified = "", docs = [], onOpenDoc, actions = [], onClose, reviewActions = null, sentBack = null }) {
   const section = (key, ...content) => [h("h4", t(key)), ...content];
   const verification = w.verification && w.verification !== "none";
+  const toCheck =
+    w.status === "review"
+      ? section(
+          "taskPanelToCheck",
+          h("p.meta", w.reviewer ? t("taskPanelReviewer", { name: w.reviewer.name }) : t("taskPanelNoReviewer")),
+          w.review_check_md ? md(w.review_check_md) : null,
+          reviewActions,
+        )
+      : null;
+  const back = sentBack
+    ? section("taskPanelSentBack", h("p.meta", t("taskPanelSentBackBy", { name: sentBack.by, date: fmtDate(sentBack.at.slice(0, 10)) })), h("p.wp-panel-sent-back", sentBack.comment))
+    : null;
+  const until = w.waiting_until ? waitingText(w) : w.waiting_reason;
+  const waiting = w.status === "waiting" && until ? section("status.waiting", h("p", until)) : null;
   return {
     head: h(
       "div.wp-panel-head",
@@ -35,6 +57,9 @@ export function panelParts(w, { titleId, md, status, verified = "", docs = [], o
     ),
     body: h(
       "div.wp-panel-body",
+      back,
+      toCheck,
+      waiting,
       w.description_md ? md(w.description_md) : h("p.meta.wp-panel-empty", t("taskPanelNoDescription")),
       w.acceptance_criteria_md ? section("fAcceptance", md(w.acceptance_criteria_md)) : null,
       w.deliverable ? section("fDeliverable", h("p", w.deliverable)) : null,

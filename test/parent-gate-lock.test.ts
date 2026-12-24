@@ -2,18 +2,21 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { installTestKeys, testCaller } from "./helpers";
+import { STARTS } from "./fixtures/starts";
 import { createProject } from "../src/data/projects";
 import { upsertWorkpackage } from "../src/data/workpackages";
 import { upsertMilestone } from "../src/data/milestones";
 import { applyChanges } from "../src/data/apply-changes";
-import { gateLockedWpIds } from "../src/data/gates";
+import { gateLockedWpIds, overrideGateLock } from "../src/data/gates";
+import { ensureUserPerson } from "../src/data/persons";
 import { setAfterScheduleReadForTesting } from "../src/data/schedule";
-import { mcpCaller } from "../src/auth/caller";
-import type { WorkpackageRow } from "../src/types";
+import { mcpCaller, userCaller } from "../src/auth/caller";
+import type { Caller, WorkpackageRow } from "../src/types";
 
 const db = env.DB;
 const A = testCaller({ actor: "test" }); // system channel
 let n = 0;
+let EDITOR: Caller;
 
 const add = async (pid: string, input: Record<string, unknown> = {}) => upsertWorkpackage(db, pid, { title: `Item ${++n}`, ...input }, A);
 const agent = () => mcpCaller(db, { email: "user@example.com", clientName: "Claude" });
@@ -33,9 +36,12 @@ async function locked() {
 
 beforeAll(async () => {
   await installTestKeys();
+  const p = await ensureUserPerson(db, "gate-lock-editor@example.com");
+  await db.prepare("UPDATE person SET access_role = 'editor' WHERE id = ?").bind(p.id).run();
+  EDITOR = await userCaller(db, "gate-lock-editor@example.com");
 });
 
-describe("reopening a gate-locked parent", () => {
+describe.each(STARTS)("reopening a gate-locked parent (start: %s)", (_name, start) => {
   // Legacy data: a done sub-work package (progress 100) below an unstarted lock root. The reopened sub would keep its
   // progress and count as started below the lock: the reopen is a start of it, refused, and the lock stays.
   it("refuses a new sub-work package that would reopen it as started; the system may", async () => {
@@ -91,8 +97,8 @@ describe("reopening a gate-locked parent", () => {
     const g = await locked();
     const gateLocked = { current: { code: "GATE_LOCKED" } };
     const bot = await agent();
-    await expect(upsertWorkpackage(db, g.pid, { title: "New", parent_id: g.sub, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
-    await expect(applyChanges(db, g.pid, [{ op: "wp", title: "New", parent_id: g.sub, status: "doing" }], bot)).rejects.toMatchObject({
+    await expect(upsertWorkpackage(db, g.pid, { title: "New", parent_id: g.sub, ...start }, bot)).rejects.toMatchObject(gateLocked);
+    await expect(applyChanges(db, g.pid, [{ op: "wp", title: "New", parent_id: g.sub, ...start }], bot)).rejects.toMatchObject({
       failed: { code: "GATE_LOCKED" },
     });
     await expect(upsertWorkpackage(db, g.pid, { id: g.sub, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
@@ -113,7 +119,7 @@ async function lockedRoot() {
 const drop = { status: "dropped", drop_reason: "not now" };
 const gateLocked = { current: { code: "GATE_LOCKED" } };
 
-describe("an unstarted lock root comes back as todo", () => {
+describe.each(STARTS)("an unstarted lock root comes back as todo (start: %s)", (_name, start) => {
   it("dropping a locked work package with open sub-work packages passes and drops them", async () => {
     const g = await lockedRoot();
     const out = await upsertWorkpackage(db, g.pid, { id: g.top, ...drop }, await agent());
@@ -134,7 +140,7 @@ describe("an unstarted lock root comes back as todo", () => {
     expect([top.status, top.actual_start]).toEqual(["todo", null]);
     const locks = await gateLockedWpIds(db, g.pid);
     expect([locks.has(g.top), locks.has(g.a), locks.has(g.b)]).toEqual([true, true, true]);
-    await expect(upsertWorkpackage(db, g.pid, { id: g.a, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
+    await expect(upsertWorkpackage(db, g.pid, { id: g.a, ...start }, bot)).rejects.toMatchObject(gateLocked);
     await expect(upsertWorkpackage(db, g.pid, { id: g.b, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
     expect([(await row(g.a)).status, (await row(g.b)).status, (await row(g.top)).status]).toEqual(["todo", "dropped", "todo"]);
   });
@@ -146,7 +152,7 @@ describe("an unstarted lock root comes back as todo", () => {
     const s = (await upsertWorkpackage(db, g.pid, { title: "Sneaky", parent_id: g.top, ...drop }, bot)).id;
     await upsertWorkpackage(db, g.pid, { id: s, status: "todo" }, bot);
     expect((await row(g.top)).status).toBe("todo");
-    await expect(upsertWorkpackage(db, g.pid, { id: s, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
+    await expect(upsertWorkpackage(db, g.pid, { id: s, ...start }, bot)).rejects.toMatchObject(gateLocked);
     expect((await row(s)).status).toBe("todo");
   });
 
@@ -168,7 +174,7 @@ describe("an unstarted lock root comes back as todo", () => {
       ),
     ).rejects.toMatchObject({ failed: { index: 3, code: "GATE_LOCKED" } });
     await expect(
-      applyChanges(db, g.pid, [{ op: "wp", id: g.top, ...drop }, { op: "wp", id: g.a, status: "todo" }, { op: "wp", title: "Started", parent_id: g.top, status: "doing" }], bot),
+      applyChanges(db, g.pid, [{ op: "wp", id: g.top, ...drop }, { op: "wp", id: g.a, status: "todo" }, { op: "wp", title: "Started", parent_id: g.top, ...start }], bot),
     ).rejects.toMatchObject({ failed: { index: 2, code: "GATE_LOCKED" } });
     expect(await Promise.all([g.top, g.a, g.b].map(async (id) => (await row(id)).version))).toEqual(before);
     expect((await row(g.top)).status).toBe("todo");
@@ -203,7 +209,7 @@ describe("an unstarted lock root comes back as todo", () => {
   });
 });
 
-describe("a lock recorded between read and write", () => {
+describe.each(STARTS)("a lock recorded between read and write (start: %s)", (_name, start) => {
   afterEach(() => setAfterScheduleReadForTesting(null));
 
   /** A dropped, unstarted top work package with a dropped sub-work package; no gate yet. */
@@ -227,7 +233,7 @@ describe("a lock recorded between read and write", () => {
     expect([(await row(g.top)).status, (await row(g.a)).status]).toEqual(["todo", "todo"]);
     const locks = await gateLockedWpIds(db, g.pid);
     expect([locks.has(g.top), locks.has(g.a)]).toEqual([true, true]);
-    await expect(upsertWorkpackage(db, g.pid, { id: g.a, status: "doing" }, bot)).rejects.toMatchObject(gateLocked);
+    await expect(upsertWorkpackage(db, g.pid, { id: g.a, ...start }, bot)).rejects.toMatchObject(gateLocked);
   });
 
   it("passes in apply_changes and the lock holds", async () => {
@@ -247,7 +253,87 @@ describe("a lock recorded between read and write", () => {
       setAfterScheduleReadForTesting(null);
       await upsertMilestone(db, pid, { title: "Later gate", gate: true, requires: [required], unlocks: [g.top] }, A);
     });
-    await expect(upsertWorkpackage(db, pid, { id: g.a, status: "doing" }, await agent())).rejects.toMatchObject(gateLocked);
+    await expect(upsertWorkpackage(db, pid, { id: g.a, ...start }, await agent())).rejects.toMatchObject(gateLocked);
     expect([(await row(g.top)).status, (await row(g.a)).status]).toEqual(["todo", "todo"]);
+  });
+});
+
+// A done sub-work package with progress below a dropped, unstarted lock root: setting it open again would reopen the
+// root, which then counts as started. review cannot be entered from done, so it has no case here.
+describe.each(["todo", "blocked", "waiting"])("reactivating a done sub-work package below a dropped lock root (to %s)", (status) => {
+  async function dropped() {
+    const g = await locked();
+    await upsertWorkpackage(db, g.pid, { id: g.top, ...drop }, A);
+    const state = async () => [(await row(g.top)).status, (await row(g.sub)).status];
+    expect(await state()).toEqual(["dropped", "done"]);
+    expect((await gateLockedWpIds(db, g.pid)).has(g.top)).toBe(true);
+    return { ...g, state };
+  }
+
+  it("is refused over REST", async () => {
+    const g = await dropped();
+    await expect(upsertWorkpackage(db, g.pid, { id: g.sub, status }, await agent())).rejects.toMatchObject({
+      current: { code: "GATE_LOCKED", gates: [expect.objectContaining({ milestone_id: g.gate })] },
+    });
+    expect(await g.state()).toEqual(["dropped", "done"]);
+  });
+
+  it("is refused in apply_changes", async () => {
+    const g = await dropped();
+    await expect(applyChanges(db, g.pid, [{ op: "wp", id: g.sub, status }], await agent())).rejects.toMatchObject({
+      failed: { index: 0, code: "GATE_LOCKED" },
+    });
+    expect(await g.state()).toEqual(["dropped", "done"]);
+  });
+});
+
+// A dropped middle work package with stored progress below a todo lock root: un-dropping its sub-work package reopens
+// it with that progress, so it counts as started.
+describe.each(STARTS)("un-dropping below a dropped middle work package with progress (start: %s)", (_name, start) => {
+  async function middle() {
+    const pid = (await createProject(db, { title: `Middle ${++n}`, owner: "Owner" }, A)).id;
+    const required = (await add(pid)).id;
+    const top = (await add(pid)).id;
+    const mid = (await add(pid, { parent_id: top })).id;
+    const leaf = (await add(pid, { parent_id: mid })).id;
+    const gate = (await upsertMilestone(db, pid, { title: "Middle gate", gate: true, requires: [required], unlocks: [top] }, A)).id;
+    await upsertWorkpackage(db, pid, { id: mid, ...drop }, A);
+    await db.prepare("UPDATE workpackage SET progress = 40 WHERE id = ?").bind(mid).run();
+    const state = async () => [(await row(top)).status, (await row(mid)).status, (await row(leaf)).status];
+    expect(await state()).toEqual(["todo", "dropped", "dropped"]);
+    return { pid, top, mid, leaf, gate, state };
+  }
+
+  it("is refused over REST, on the middle work package", async () => {
+    const g = await middle();
+    await expect(upsertWorkpackage(db, g.pid, { id: g.leaf, status: "todo" }, await agent())).rejects.toMatchObject({
+      current: {
+        code: "GATE_LOCKED",
+        gates: [expect.objectContaining({ milestone_id: g.gate })],
+      },
+    });
+    expect(await g.state()).toEqual(["todo", "dropped", "dropped"]);
+  });
+
+  it("is refused in apply_changes", async () => {
+    const g = await middle();
+    await expect(applyChanges(db, g.pid, [{ op: "wp", id: g.leaf, status: "todo" }], await agent())).rejects.toMatchObject({
+      failed: { index: 0, code: "GATE_LOCKED" },
+    });
+    expect(await g.state()).toEqual(["todo", "dropped", "dropped"]);
+  });
+
+  it("passes for a person with an override on the middle work package; the root stays locked", async () => {
+    const g = await middle();
+    await expect(upsertWorkpackage(db, g.pid, { id: g.leaf, status: "todo" }, EDITOR)).rejects.toMatchObject({
+      current: { code: "GATE_LOCKED", override_endpoint: "POST /api/workpackages/" + g.mid + "/gate-override" },
+    });
+    await overrideGateLock(db, g.mid, "customer demo", EDITOR);
+    await upsertWorkpackage(db, g.pid, { id: g.leaf, status: "todo" }, EDITOR);
+    expect(await g.state()).toEqual(["doing", "todo", "todo"]);
+    await upsertWorkpackage(db, g.pid, { id: g.leaf, ...start }, EDITOR);
+    expect((await row(g.leaf)).status).toBe(start.status);
+    const locks = await gateLockedWpIds(db, g.pid);
+    expect([locks.has(g.top), locks.has(g.mid), locks.has(g.leaf)]).toEqual([true, false, false]);
   });
 });

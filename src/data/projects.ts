@@ -13,7 +13,7 @@ import type {
 import { buildWpTree, computeProjectProgress, leafCounts, progressBasis, type ProgressBasis, type WpCounts } from "./progress";
 import { QUALIFIES, listMilestones, lockedWpIds } from "./milestones";
 import { PROJECT_CATEGORIES, checkCategory } from "./categories";
-import { personOuts, personRefInput, personRefOut, refInitials } from "./persons";
+import { isStoredText, ownerWarning, personOuts, personRefInput, personRefOut, refInitials, type PersonMiss } from "./persons";
 import { withPersonOuts } from "./workpackages";
 import { riskCriterion, riskSummaries, type RiskSummary } from "./risks";
 import { ensureSchedule, snapMs, snapWp } from "./schedule";
@@ -124,7 +124,7 @@ export type ProjectCard = {
   owner_initials: string | null;
   /** Person id of the owner (for the Owner filter); null for a free-text or missing owner. */
   owner_id: string | null;
-  /** open = todo, in_progress = doing, waiting_blocked = waiting + blocked. */
+  /** open = todo, in_progress = doing, in_review = review, waiting_blocked = waiting + blocked. */
   wp_counts: WpCounts;
   progress_basis: ProgressBasis;
   stalled_blocked: boolean;
@@ -238,16 +238,29 @@ export async function toProjectOut(db: D1Database, row: ProjectRow, wps?: Workpa
   };
 }
 
-/** Resolve the person-or-text inputs of a project into their column values (only the given ones). */
-async function personCols(db: D1Database, input: ProjectInput): Promise<Partial<Record<PersonCol, string | null>>> {
-  const out: Partial<Record<PersonCol, string | null>> = {};
+type PersonMissed = { field: "owner" | "sponsor"; text: string; miss: PersonMiss };
+
+/**
+ * Resolve the person-or-text inputs of a project into their column values (only the given ones). Owner and sponsor
+ * also match initials, unless the value re-sends the text stored in `current`; the decision maker never does.
+ * `missed` lists the owner and sponsor values that newly stayed text.
+ */
+async function personCols(
+  db: D1Database,
+  input: ProjectInput,
+  current: ProjectRow | null,
+): Promise<{ cols: Partial<Record<PersonCol, string | null>>; missed: PersonMissed[] }> {
+  const cols: Partial<Record<PersonCol, string | null>> = {};
+  const missed: PersonMissed[] = [];
   for (const r of PERSON_ROLES) {
-    const ref = await personRefInput(db, input[r], r);
+    const stored = current && { person_id: current[`${r}_person_id`], text: current[`${r}_text`] };
+    const ref = await personRefInput(db, input[r], r, { initials: r !== "decision_maker" && !isStoredText(stored, input[r]) });
     if (!ref) continue;
-    out[`${r}_person_id`] = ref.person_id;
-    out[`${r}_text`] = ref.text;
+    cols[`${r}_person_id`] = ref.person_id;
+    cols[`${r}_text`] = ref.text;
+    if (ref.miss && r !== "decision_maker") missed.push({ field: r, text: ref.text!, miss: ref.miss });
   }
-  return out;
+  return { cols, missed };
 }
 
 /**
@@ -489,7 +502,7 @@ export async function getProjectDetail(db: D1Database, id: string, by?: Caller) 
     project: omitInternal(await toProjectOut(db, project, wpRows), by),
     progress: computeProjectProgress(project, wpRows),
     workpackages: buildWpTree(
-      (await withPersonOuts(db, project, wpRows)).map((w) => ({
+      (await withPersonOuts(db, project, wpRows, by)).map((w) => ({
         ...w,
         ...baselineFields(items, "workpackage", w.id, w.end_date),
         critical: critical.has(w.id),
@@ -516,7 +529,7 @@ export async function getProjectDetail(db: D1Database, id: string, by?: Caller) 
  */
 export async function createProject(db: D1Database, input: ProjectInput, by: Caller): Promise<ProjectWriteOut> {
   const fields = normalise(input);
-  const people = await personCols(db, input);
+  const { cols: people, missed } = await personCols(db, input, null);
   if (input.owner === undefined && by.personId) {
     people.owner_person_id = by.personId;
     people.owner_text = null;
@@ -592,6 +605,7 @@ export async function createProject(db: D1Database, input: ProjectInput, by: Cal
       fields: missing,
     });
   }
+  warnings.push(...missed.map((m) => ownerWarning(m.field, m.text, m.miss)));
   const cols = ["id", ...WRITE_COLS, "version", "created_at", "updated_at", "last_progress_at", "last_changed_at"] as const;
   await db.batch([
     db
@@ -621,7 +635,8 @@ export async function updateProject(
   if (typeof expectedVersion === "number" && expectedVersion !== current.version)
     throw new ConflictError("version conflict", await toProjectOut(db, current));
   const fields = normalise(patch);
-  const people = await personCols(db, patch);
+  const { cols: people, missed } = await personCols(db, patch, current);
+  const warnings = missed.map((m) => ownerWarning(m.field, m.text, m.miss));
   const next = { ...current, ...fields, ...people } as Record<string, unknown>;
   // Checked where status becomes active, or when an active project's owner changes; other edits of a
   // legacy ownerless active project stay possible.
@@ -669,7 +684,7 @@ export async function updateProject(
     diff.closure_decision_pending = [current.closure_decision_pending, 0];
   }
   const changed = Object.keys(diff);
-  if (!changed.length) return { ...(await toProjectOut(db, current)), warnings: [] };
+  if (!changed.length) return { ...(await toProjectOut(db, current)), warnings };
 
   if (toDone && beforeCloseWrite) await beforeCloseWrite();
   if (beforeProjectWrite) await beforeProjectWrite();
@@ -715,7 +730,7 @@ export async function updateProject(
     if (clearsDm && fresh.version === current.version && (await hasGate())) throw decisionMakerRequiredError();
     throw new ConflictError("version conflict", await toProjectOut(db, fresh));
   }
-  return { ...(await toProjectOut(db, await getProjectRow(db, id))), warnings: [] };
+  return { ...(await toProjectOut(db, await getProjectRow(db, id))), warnings };
 }
 
 /** SQL (one bound project id): a live gate milestone of the project. */

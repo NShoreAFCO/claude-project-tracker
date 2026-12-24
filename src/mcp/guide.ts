@@ -6,21 +6,22 @@ export const GUIDE_MAX = 3000;
 
 const structure = `# Structuring a project
 - WP1 Project management and WP2 Research always exist and are never gated. Add content WPs (WP3 to WP5) only as needed, usually 2 or 3, no placeholders.
-- Each content WP holds x.1 Planning, x.2 Review, then x.3, x.4 ... objective sub-WPs. Tasks T01..Tnn are numbered across the project and always sit under a sub-WP, never under a top-level WP.
+- Each content WP holds x.1 Planning, x.2 Review, then x.3, x.4 ... objective sub-WPs. Tasks T01..Tnn are numbered across the project and sit under a sub-WP, never a top-level WP.
 - Always fill \`code\` (max 12 chars: letters, digits, dot, hyphen): WP3, WP3.2, T07. parent_id must match the code (WP3.2 under WP3, never under WP4).
 - Create the whole planned structure with the project: WPs, sub-WPs, tasks, milestones, gates with requires/unlocks. Use apply_changes (get_guide batch).
-- A new project: owner defaults to you; fill sponsor and decision_maker when known; fill objectives_md, scope_in_md, scope_out_md and success_criteria_md only when the user stated them (ask, do not invent). Status active needs an owner: without owner and status it starts as idea with a warning.
+- A new project: owner defaults to you; fill sponsor and decision_maker when known; objectives_md, scope_in_md, scope_out_md and success_criteria_md only when the user stated them (ask, do not invent). Status active needs an owner: without owner and status it starts as idea with a warning.
 
 ## Dates
 - A WP starts after its depends_on WPs end and after the due date of a gate that unlocks it, unless the user expressly overrides (then report it).
-- Writes return schedule issues in \`warnings\` (start before a predecessor ends or the gate is due, milestone due before a required WP ends). Fix them or tell the user a conflict is intended. In a schedule_strict project adding issues fails (SCHEDULE_STRICT).
+- Writes return schedule issues in \`warnings\` (start before a predecessor ends or the gate is due, milestone due before a required WP ends). Fix them or tell the user it is intended. In a schedule_strict project adding issues fails (SCHEDULE_STRICT).
 
 ## Status and details
-- blocked only for a real blocker (blocked_by wp:<id>, ms:<id> or ext:<text>; blocked_since defaults to today); waiting for a deliberate deferral (waiting_reason); dropped needs drop_reason. A todo WP whose progress rises above 0 becomes doing unless the call sets status.
+- blocked only for a real blocker (blocked_by wp:<id>, ms:<id> or ext:<text>); waiting for a deferral (waiting_reason; waiting_until: check-back day, not late before); dropped needs drop_reason. A todo WP whose progress rises above 0 becomes doing unless the call sets status.
+- review: a person must check your result (get_guide verification).
 - A WP with sub-WPs has calculated progress: set none on it (PARENT_PROGRESS) or on a dropped WP (WP_DROPPED). done is refused while a sub-WP is open (OPEN_SUBWPS); dropped drops the open ones too.
-- A todo/doing parent is doing while a sub-WP is started (doing, done, progress), else todo (setting the other: PARENT_STATUS); gate locks stay. Open work reactivated or put below reopens closed parents so (PARENT_REOPENED; PARENT_GATE_LOCKED: still locked, tell the user); below a dropped one: refused.
+- A todo/doing parent is doing while a sub-WP is started (doing, review, done, progress), else todo (setting the other: PARENT_STATUS); gate locks stay. Open work reactivated or put below reopens closed parents so (PARENT_REOPENED; PARENT_GATE_LOCKED: still locked, tell the user); below a dropped one: refused.
 - For a new WP, fill deliverable and acceptance_criteria_md, choose verification (get_guide verification). Set owner if not the project owner; priority_stakeholders: persons to keep informed.
-- create_baseline snapshots start/end and due dates; get_project reports baseline_start, baseline_end and slip_days (end minus baseline end) against the latest.
+- create_baseline snapshots the dates; get_project reports baseline_start, baseline_end and slip_days.
 - Keep one HANDOFF.md per project folder (done, open points, next step).
 - Give every task you create a short description_md (2–5 lines): what it produces, how it is checked, and the path or link of the local document it works from. People read it in the task's pop-out; get_project summary and outline leave it out.
 - Attach a context document to a task (write_context) only for real material such as a spec, test plan or notes, not to repeat the description.`;
@@ -28,7 +29,7 @@ const structure = `# Structuring a project
 const gates = `# Gates and milestones
 - A gate is a milestone with gate=true. \`requires\` lists the WPs that must be done or dropped; \`unlocks\` lists the WPs it controls (the smallest useful set, each named explicitly, never WP1 or WP2). Ordinary dependencies stay in depends_on.
 - A gate opens only when it is reached (all required WPs done or dropped; it reopens if one is reopened) and its latest decision is go or go_with_conditions. A go recorded earlier waits for the required WPs.
-- Until then its unstarted \`unlocks\` WPs and their sub-WPs are gate-locked: setting them to doing or done, setting progress, or a progress log fails with 409 GATE_LOCKED. You cannot clear the gate flag, drop its unlocks or delete it while it is closed. Do not work around a lock by moving, duplicating or renumbering the WP. A person can override a lock in the dashboard.
+- Until then its unstarted \`unlocks\` WPs and their sub-WPs are gate-locked: setting them to doing, review or done, setting progress, or a progress log fails with 409 GATE_LOCKED. You cannot clear the gate flag, drop its unlocks or delete it while it is closed. Do not work around a lock by moving, duplicating or renumbering the WP. A person can override a lock in the dashboard.
 - While a WP is locked, log_progress with note=true is accepted (a note never changes status, dates or progress).
 - Only a person decides. Call record_gate_decision only when the user states the decision in this conversation; never decide yourself. Otherwise draft a note (append_context) and let the decision maker record it.
 - The decision is recorded for your OAuth login's person, who must be the project's decision maker (for a free-text decision maker such as a board: any decider, and note_md must name the body). Admins only: on_behalf_of_decision_maker (note_md required).
@@ -38,6 +39,7 @@ const gates = `# Gates and milestones
 const verification = `# Verification and human work
 - verification is none, review, test, demo or sign_off. Choose it when you create a WP.
 - For a WP with verification other than none, setting status done (or logging progress 100) records your OAuth login's person as verified_by (verified_at now). Do this only when the user confirms they verified it.
+- Set status review when a person must check your result. review_check_md in the same call: what to look at and what is right; review_command: one line to copy. Only the reviewer ends it; progress logs keep it.
 - Never set verified_by to an agent, free text or anyone but your own login (refused). verified_at takes YYYY-MM-DD or an ISO timestamp, not in the future.
 - WPs with human=true are done off the computer (default for the categories the instance names; human=null follows the category). Log the progress the user reports and set them to done only when the user says so. Never mark them verified yourself.
 - Done WPs: a progress log on a done WP is refused (409 WP_DONE). For new work open a new sub-WP or task. log_progress with note=true records a remark on a done WP. Only a person in the dashboard can authorise a progress log on it.
@@ -45,9 +47,9 @@ const verification = `# Verification and human work
 - log_progress effort_pd adds person-days to the WP's actual effort; effort_actual_pd sets it directly.`;
 
 const closing = `# Closing, moving, deleting
-- Closing a project: status abandoned needs closure_note_md; status done needs closure_note_md and lessons_learned_md (may be "none") and no open work packages (todo, doing, blocked, waiting). Otherwise the call fails with a conflict listing them: finish or drop them, or move them to a follow-up project with move_workpackages.
+- Closing a project: status abandoned needs closure_note_md; status done needs closure_note_md and lessons_learned_md (may be "none") and no open work packages (todo, doing, review, blocked, waiting). Otherwise the call fails with a conflict listing them: finish or drop them, or move them to a follow-up project with move_workpackages.
 - Setting status active needs an owner (set owner in the same patch if missing) and a target_date for the project categories the instance policy names.
-- move_workpackages moves open WPs (todo, doing, blocked, waiting) with all their sub-WPs to a follow-up project. WP ids stay the same; their context docs and linked branches follow; milestone links to the old project and dependencies across the two projects are removed. The projects are linked (follows / followed_by). The target must exist and not be done or abandoned.
+- move_workpackages moves open WPs (todo, doing, review, blocked, waiting) with all their sub-WPs to a follow-up project. WP ids stay the same; their context docs and linked branches follow; milestone links to the old project and dependencies across the two projects are removed. The projects are linked (follows / followed_by). The target must exist and not be done or abandoned.
 - progress_mode manual needs progress_manual_reason.
 - delete_entity moves a project, WP (with its sub-WPs), milestone, context document or stakeholder to the trash together with what it contains. Ask the user first. Branches are deleted permanently. Agents cannot delete users (persons with a login). Purge is admin-only in the dashboard.
 - restore_entity takes an item out of the trash together with everything deleted with it. It needs the admin role (the user's login). It fails while the parent (project, parent WP, owner) is still in the trash: restore that first. PROJECT_CLOSED: open WPs would come back into a done or abandoned project: reopen the project first.

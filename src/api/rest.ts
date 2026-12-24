@@ -1,7 +1,8 @@
 import type { Caller, Env, Identity, OwnerKind } from "../types";
 import { createProject, getProjectDetail, listProjects, updateProject } from "../data/projects";
 import { healthByProject } from "../data/health";
-import { listWorkpackagesOut, upsertWorkpackage } from "../data/workpackages";
+import { listWorkpackagesOut, sendBackWorkpackage, sentBackByWp, upsertWorkpackage } from "../data/workpackages";
+import { rescheduleWorkpackage } from "../data/reschedule";
 import { mineWorkpackages, openWorkpackages, summary, upcomingWorkpackages } from "../data/portfolio";
 import { listMilestones, upsertMilestone } from "../data/milestones";
 import { listRisks, upsertRisk, type RiskType } from "../data/risks";
@@ -22,11 +23,11 @@ import {
   writeContext,
 } from "../data/context-write";
 import { search } from "../data/search";
-import { redactEvents } from "../data/internal";
+import { omitInternal, redactEvents } from "../data/internal";
 import { moveWorkpackages } from "../data/rules";
 import { ConflictError, ForbiddenError, ValidationError } from "../data/util";
 import { getDashboardPrefs, openGates, putDashboardPrefs } from "../data/mydash";
-import { readyToClose, recentForMe } from "../data/mywork";
+import { readyToClose, recentForMe, reviewsForMe } from "../data/mywork";
 import { handleUpload } from "./upload";
 import pkg from "../../package.json";
 import { userCaller } from "../auth/caller";
@@ -47,10 +48,14 @@ export function json(body: unknown, status = 200, headers?: HeadersInit): Respon
   return new Response(JSON.stringify(body), { status, headers: h });
 }
 
-/** Typed data-layer errors → HTTP; anything else → 500 without details. */
-export function errorResponse(e: unknown): Response {
+/** Typed data-layer errors → HTTP; anything else → 500 without details. `by`: a 409's `current` row leaves out what the caller may not see. */
+export function errorResponse(e: unknown, by?: Caller): Response {
   const err = e as { status?: number; message?: string; current?: unknown };
-  if (err?.status === 409) return json({ error: "conflict", message: err.message, current: err.current }, 409);
+  if (err?.status === 409) {
+    const cur = err.current;
+    const current = cur && typeof cur === "object" && !Array.isArray(cur) ? omitInternal(cur, by) : cur;
+    return json({ error: "conflict", message: err.message, current }, 409);
+  }
   if (err?.status === 403) return json({ error: "forbidden", message: err.message }, 403);
   if (err?.status === 404) return json({ error: "not_found", message: err.message }, 404);
   if (err?.status === 413) return json({ error: "too_large", message: err.message }, 413);
@@ -105,7 +110,7 @@ route("GET", "/api/context/bundle", async ({ db, url }) => bundle(url, db));
 
 // ---- projects
 const todayUtc = (): string => new Date().toISOString().slice(0, 10);
-// Health is added here, not in listProjects / getProjectDetail: the MCP tools share those and must not change.
+// Health and the sent-back comments are added here, not in listProjects / getProjectDetail: the MCP tools share those and must not change.
 route("GET", "/api/projects", async ({ db, url, by }) => {
   const cards = await listProjects(
     db,
@@ -123,7 +128,7 @@ route("POST", "/api/projects", async ({ db, req, by }) => createProject(db, awai
 route("GET", "/api/projects/:id", async ({ db, params, by }) => {
   const project = await getProjectDetail(db, params[0], by);
   const health = await healthByProject(db, todayUtc(), [params[0]]);
-  return { ...project, health: health.get(params[0]) ?? null };
+  return { ...project, health: health.get(params[0]) ?? null, sent_back: await sentBackByWp(db, params[0]) };
 });
 /** F9: read-only project report; format=md|html|pdf. Returns a ready Response (not JSON). */
 route("GET", "/api/projects/:id/report", async ({ db, env, url, params }) =>
@@ -227,8 +232,13 @@ route("GET", "/api/workpackages/ready", async ({ db, url, by }) =>
 );
 // ---- /ready to close
 
+// ---- waiting for my check (viewers and personless callers: none)
+route("GET", "/api/workpackages/reviews", async ({ db, url, by }) =>
+  reviewsForMe(db, by, { project_id: url.searchParams.get("project_id") || undefined }),
+);
+
 // ---- work packages
-route("GET", "/api/workpackages", async ({ db, url }) => listWorkpackagesOut(db, reqStr(url.searchParams.get("project_id"), "project_id")));
+route("GET", "/api/workpackages", async ({ db, url, by }) => listWorkpackagesOut(db, reqStr(url.searchParams.get("project_id"), "project_id"), by));
 route("POST", "/api/workpackages", async ({ db, req, by }) => {
   const { project_id, expected_version, ...input } = await readJson(req);
   return upsertWorkpackage(db, reqStr(project_id, "project_id"), input, by, optNum(expected_version));
@@ -243,6 +253,16 @@ route("POST", "/api/workpackages/:id/gate-override", async ({ db, req, by, param
   const { reason } = await readJson(req);
   return overrideGateLock(db, params[0], reqStr(reason, "reason"), by);
 });
+/** The reviewer sends a WP in review back to doing; body {comment, expected_version}. */
+route("POST", "/api/workpackages/:id/send-back", async ({ db, req, by, params }) => {
+  const { comment, expected_version } = await readJson(req);
+  return sendBackWorkpackage(db, params[0], comment, by, optNum(expected_version));
+});
+
+/** A new end date: preview (dry_run) or write; body {end_date, cascade, dry_run, versions}. */
+route("POST", "/api/workpackages/:id/reschedule", async ({ db, req, by, params }) =>
+  rescheduleWorkpackage(db, params[0], await readJson(req), by),
+);
 
 route("GET", "/api/milestones", async ({ db, url }) => listMilestones(db, reqStr(url.searchParams.get("project_id"), "project_id")));
 route("POST", "/api/milestones", async ({ db, req, by }) => {
@@ -454,10 +474,11 @@ export async function handleApi(request: Request, env: Env, identity: Identity &
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "");
   const db = env.DB;
+  let by: Caller | undefined;
   try {
     // Person resolution happens once per request (creates the person on first login); the role is read
     // from the person row here, so a role change applies from the next request on (nothing is cached).
-    const by = await userCaller(db, identity.email);
+    by = await userCaller(db, identity.email);
     for (const [method, re, h, , action] of routes) {
       const m = re.exec(path);
       if (m && method === request.method) {
@@ -472,6 +493,8 @@ export async function handleApi(request: Request, env: Env, identity: Identity &
           !path.endsWith("/assign") &&
           !path.endsWith("/move-workpackages") &&
           !path.endsWith("/gate-override") &&
+          !path.endsWith("/send-back") &&
+          !path.endsWith("/reschedule") &&
           !path.startsWith("/api/trash/");
         if (out instanceof Response) return out;
         return json(out, created ? 201 : 200);
@@ -479,7 +502,7 @@ export async function handleApi(request: Request, env: Env, identity: Identity &
     }
     return routes.some(([, re]) => re.test(path)) ? json({ error: "method_not_allowed" }, 405) : json({ error: "not_found" }, 404);
   } catch (e) {
-    return errorResponse(e);
+    return errorResponse(e, by);
   }
 }
 

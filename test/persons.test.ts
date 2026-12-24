@@ -6,8 +6,12 @@ import { mcpCaller, serviceCaller, userCaller, SYSTEM_CALLER, isAgent } from "..
 import { mcpApiHandler, errorText } from "../src/mcp/server";
 import { errorResponse } from "../src/api/rest";
 import { ConflictError, ForbiddenError, ValidationError } from "../src/data/util";
+import { createProject, updateProject } from "../src/data/projects";
+import { upsertWorkpackage } from "../src/data/workpackages";
+import { applyChanges } from "../src/data/apply-changes";
+import { upsertRisk } from "../src/data/risks";
 import { POLICY } from "../src/policy";
-import type { Env, EventRow, PersonRow } from "../src/types";
+import type { Env, EventRow, OwnerWarning, PersonRow } from "../src/types";
 
 const db = env.DB;
 const allow = (...emails: string[]) => ({ ALLOWED_EMAILS: ["user@example.com", ...emails].join(",") });
@@ -370,5 +374,171 @@ describe("persons and identity", () => {
     const rows = await Promise.all(Array.from({ length: 5 }, () => ensureUserPerson(db, "race@example.com")));
     expect(new Set(rows.map((r) => r.id)).size).toBe(1);
     expect(await personsByEmail("race@example.com")).toHaveLength(1);
+  });
+});
+
+describe("owner and sponsor by initials", () => {
+  const person = async (name: string, more: Record<string, unknown> = {}) => upsertPerson(db, { name, ...more }, testCaller());
+  const project = async (title: string, more: Record<string, unknown> = {}) => createProject(db, { title, ...more }, testCaller());
+  const owned = (ref: string) => resolvePersonRef(db, ref, { initials: true });
+  const brief = (warnings: unknown[]) =>
+    (warnings as Array<Partial<OwnerWarning>>)
+      .filter((w) => w.code?.startsWith("OWNER_"))
+      .map((w) => [w.code, w.fields?.[0], w.value]);
+  let solo: PersonRow;
+
+  beforeAll(async () => {
+    solo = await person("Quentin Xylander", { email: "quentin.x@example.org" });
+  });
+
+  it("matches id, email, name, then initials of exactly one live person, ignoring case", async () => {
+    for (const ref of [solo.id, "QUENTIN.X@example.org", "quentin xylander", "qx", " QX "])
+      expect(await owned(ref)).toEqual({ person_id: solo.id, text: null });
+    // a full name wins over somebody else's initials
+    const named = await person("Vy");
+    await person("Victor Yellowstone");
+    expect(await owned("vy")).toEqual({ person_id: named.id, text: null });
+    // without the option nothing changes
+    expect(await resolvePersonRef(db, "QX")).toEqual({ person_id: null, text: "QX" });
+    expect(await owned("nobody here")).toEqual({ person_id: null, text: "nobody here", miss: "not_found" });
+  });
+
+  it("uses a short display_name as the initials", async () => {
+    const p = await person("Alexandra Wintergreen", { display_name: "Zed" });
+    expect((await owned("zed")).person_id).toBe(p.id);
+    expect((await owned("AW")).miss).toBe("not_found");
+  });
+
+  it("leaves shared initials and shared names as text, and ignores trashed people", async () => {
+    const a = await person("Kim Jansen");
+    await person("Karl Jung");
+    expect(await owned("KJ")).toEqual({ person_id: null, text: "KJ", miss: "ambiguous" });
+    await db.prepare("UPDATE person SET deleted_at = ? WHERE id = ?").bind(new Date().toISOString(), a.id).run();
+    expect((await owned("KJ")).person_id).not.toBeNull();
+    // an ambiguous full name does not fall through to the one person with those initials
+    await person("Wu");
+    await person("Wu");
+    await person("Wendy Underhill");
+    expect(await owned("Wu")).toEqual({ person_id: null, text: "Wu", miss: "ambiguous" });
+    const gone = await person("Ines Ortega");
+    await db.prepare("UPDATE person SET deleted_at = ? WHERE id = ?").bind(new Date().toISOString(), gone.id).run();
+    expect((await owned("IO")).miss).toBe("not_found");
+  });
+
+  it("never lets initials act on behalf of someone", async () => {
+    await expect(serviceCaller(db, "hook:claude-code", "QX")).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("never lets initials verify, hold a stake, decide or own a risk", async () => {
+    const p = await project("Initials excluded", { decision_maker: "QX" });
+    expect(p.decision_maker).toEqual({ text: "QX" });
+    expect(brief(p.warnings)).toEqual([]);
+    const w = await upsertWorkpackage(db, p.id, { title: "Task" }, testCaller());
+    for (const field of [{ verified_by: "QX" }, { priority_stakeholders: ["QX"] }]) {
+      await expect(upsertWorkpackage(db, p.id, { id: w.id, ...field }, testCaller())).rejects.toBeInstanceOf(ValidationError);
+      await expect(applyChanges(db, p.id, [{ op: "wp", id: w.id, ...field }], testCaller())).rejects.toThrow("matches no person");
+    }
+    const risk = await upsertRisk(db, p.id, { type: "risk", title: "R", owner: "QX", probability: 2, impact: 2 }, testCaller());
+    expect(risk.owner).toEqual({ text: "QX" });
+    const edited = await upsertRisk(db, p.id, { id: risk.id, type: "risk", title: "R", owner: "QX", probability: 3, impact: 2 }, testCaller());
+    expect(edited.owner).toEqual({ text: "QX" });
+    // another spelling than the stored one, so it is resolved again
+    const decided = await updateProject(db, p.id, { decision_maker: "qx", title: "Initials still excluded" }, testCaller());
+    expect(decided.decision_maker).toEqual({ text: "qx" });
+    expect(brief(decided.warnings)).toEqual([]);
+  });
+
+  it("warns on project create and update, never for null, empty or the unchanged text", async () => {
+    const p = await project("Initials project", { owner: "QX", sponsor: "Nobody Known" });
+    expect(p.owner).toMatchObject({ person_id: solo.id });
+    expect(brief(p.warnings)).toEqual([["OWNER_NOT_FOUND", "sponsor", "Nobody Known"]]);
+    const same = await updateProject(db, p.id, { sponsor: "Nobody Known" }, testCaller());
+    expect(same.warnings).toEqual([]);
+    const renamed = await updateProject(db, p.id, { sponsor: "Nobody Known", title: "Renamed" }, testCaller());
+    expect(renamed.warnings).toEqual([]);
+    const changed = await updateProject(db, p.id, { owner: "Someone Else", sponsor: "" }, testCaller());
+    expect(brief(changed.warnings)).toEqual([["OWNER_NOT_FOUND", "owner", "Someone Else"]]);
+    expect((await updateProject(db, p.id, { sponsor: null }, testCaller())).warnings).toEqual([]);
+  });
+
+  it("keeps a stored text that equals somebody's initials when another field changes", async () => {
+    const sole = await person("Orla Zimmer", { email: "orla.z@example.org" });
+    const p = await project("Stored initials");
+    const setText = (table: "project" | "workpackage", id: string, field: "owner" | "sponsor", text: string) =>
+      db.prepare(`UPDATE ${table} SET ${field}_person_id = NULL, ${field}_text = ? WHERE id = ?`).bind(text, id).run();
+    const patch = async (path: string, body: unknown) =>
+      (await (await call(path, { method: "PATCH", body: JSON.stringify(body), jwt: await userJwt() })).json()) as any;
+    const wpRow = (id: string) =>
+      db.prepare("SELECT title, owner_person_id, owner_text FROM workpackage WHERE id = ?").bind(id).first();
+    const viaRest = async (id: string, body: Record<string, unknown>) =>
+      brief((await patch(`/api/workpackages/${id}`, { project_id: p.id, ...body })).warnings);
+    const viaOps = async (id: string, body: Record<string, unknown>) =>
+      brief((await applyChanges(db, p.id, [{ op: "wp", id, ...body }], testCaller())).warnings ?? []);
+
+    for (const send of [viaRest, viaOps]) {
+      const w = await upsertWorkpackage(db, p.id, { title: "Task" }, testCaller());
+      await setText("workpackage", w.id, "owner", "OZ");
+      expect(await send(w.id, { owner: " OZ ", title: "Renamed" })).toEqual([]);
+      expect(await wpRow(w.id)).toEqual({ title: "Renamed", owner_person_id: null, owner_text: "OZ" });
+      // a different value resolves, by initials too
+      expect(await send(w.id, { owner: "oz" })).toEqual([]);
+      expect(await wpRow(w.id)).toEqual({ title: "Renamed", owner_person_id: sole.id, owner_text: null });
+      // a stored full name still resolves when it is re-sent
+      await setText("workpackage", w.id, "owner", "Orla Zimmer");
+      await send(w.id, { owner: "Orla Zimmer" });
+      expect(await wpRow(w.id)).toMatchObject({ owner_person_id: sole.id, owner_text: null });
+    }
+
+    for (const field of ["owner", "sponsor"] as const) {
+      await setText("project", p.id, field, "OZ");
+      const kept = await patch(`/api/projects/${p.id}`, { [field]: " OZ ", title: `Renamed ${field}` });
+      expect(kept).toMatchObject({ title: `Renamed ${field}`, [field]: { text: "OZ" }, warnings: [] });
+      const changed = await updateProject(db, p.id, { [field]: "oz" }, testCaller());
+      expect(changed[field]).toMatchObject({ person_id: sole.id });
+    }
+  });
+
+  it("cuts owner warnings at the warning cap and keeps the description reminder", async () => {
+    const p = await project("Initials cap");
+    const ops = Array.from({ length: 55 }, (_, i) => ({ op: "wp" as const, title: "Task " + i, owner: "Unknown " + i }));
+    const out = await applyChanges(db, p.id, ops, testCaller());
+    const codes = out.warnings!.map((w) => w.code);
+    expect(codes).toHaveLength(50);
+    expect(codes.filter((c) => c === "OWNER_NOT_FOUND")).toHaveLength(49);
+    expect(codes[49]).toBe("NO_DESCRIPTION");
+    expect(out.warnings_more).toBe(6);
+  });
+
+  it("gives the same owner and warning through REST and apply_changes", async () => {
+    await person("Lee Moss");
+    await person("Lou Marsh");
+    const p = await project("Initials both paths");
+    const rest = async (body: unknown, path: string, method: string) =>
+      (await (await call(path, { method, body: JSON.stringify(body), jwt: await userJwt() })).json()) as any;
+    const values: Array<[string, string | null]> = [
+      ["qx", null],
+      ["LM", "OWNER_AMBIGUOUS"],
+      ["Unknown Person", "OWNER_NOT_FOUND"],
+      ["", null],
+    ];
+    for (const [value, code] of values) {
+      const one = await rest({ project_id: p.id, title: `rest ${value}`, owner: value }, "/api/workpackages", "POST");
+      const many = await applyChanges(db, p.id, [{ op: "wp", title: `ops ${value}`, owner: value }], testCaller());
+      const mine = (many.warnings ?? []).filter((w) => w.code.startsWith("OWNER_"));
+      const expected = code ? [[code, "owner", value]] : [];
+      expect(brief(one.warnings)).toEqual(expected);
+      expect(brief(mine)).toEqual(expected);
+      if (code) expect(mine[0]).toMatchObject({ op: 0, entity: "workpackage", entity_id: many.ops[0].id });
+      const rows = await db
+        .prepare("SELECT owner_person_id, owner_text FROM workpackage WHERE id IN (?, ?)")
+        .bind(one.id, many.ops[0].id)
+        .all<{ owner_person_id: string | null; owner_text: string | null }>();
+      expect(rows.results[0]).toEqual(rows.results[1]);
+      // re-sending the stored text says nothing
+      if (!code) continue;
+      expect(brief((await rest({ project_id: p.id, owner: value }, `/api/workpackages/${one.id}`, "PATCH")).warnings)).toEqual([]);
+      const again = await applyChanges(db, p.id, [{ op: "wp", id: many.ops[0].id, owner: value, title: "again" }], testCaller());
+      expect(again.warnings).toBeUndefined();
+    }
   });
 });

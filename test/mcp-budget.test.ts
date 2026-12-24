@@ -10,7 +10,8 @@ import { buildBudgetProject } from "./fixtures/budget-project";
 export const BUDGETS: Record<string, number> = {
   server_instructions: 800,
   tools_list: 29800,
-  def_upsert_workpackage: 4000,
+  // Four fields more: reviewer, review_check_md, review_command, waiting_until.
+  def_upsert_workpackage: 4500,
   def_apply_changes: 700,
   res_upsert_wp_update: 200,
   res_log_progress_wp: 200,
@@ -34,6 +35,8 @@ export const BUDGETS: Record<string, number> = {
   def_list_persons: 600,
   // people of one project
   res_list_persons_project: 300,
+  // the caller's own open work
+  def_list_my_workpackages: 500,
 };
 
 let id = 0;
@@ -90,6 +93,7 @@ describe("MCP size budgets", () => {
     measured.res_list_risks = len(await call("list_risks", { project_id: p.id }));
     // Portfolio summary, people and guide.
     measured.def_list_persons = JSON.stringify(tools.find((t) => t.name === "list_persons")).length;
+    measured.def_list_my_workpackages = JSON.stringify(tools.find((t) => t.name === "list_my_workpackages")).length;
     measured.res_portfolio_summary = len(await call("get_portfolio_summary", {}));
     measured.res_list_persons = len(await call("list_persons", {}));
     measured.res_list_persons_project = len(await call("list_persons", { project_id: p.id }));

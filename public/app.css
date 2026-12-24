@@ -275,6 +275,9 @@ input[type="radio"] {
 .st-doing {
   --c: var(--status-doing);
 }
+.st-review {
+  --c: var(--status-active);
+}
 .st-idea,
 .st-waiting,
 .st-todo,
@@ -2781,6 +2784,11 @@ dialog.fixed .modal-foot {
   margin: 0 0 6px;
 }
 /* the panel sits inside the tree: its Markdown lists get their bullets and indent back */
+/* plain text: the line breaks as typed */
+.wp-panel-body .wp-panel-sent-back {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .wp-panel .wp-panel-body ul:not(.wp-panel-docs) {
   list-style: disc;
   margin: 0 0 6px;
@@ -3228,25 +3236,123 @@ fieldset.rule-kind label.check {
 a.mw-link {
   text-decoration: none;
 }
-/* ready to close: the "Mark complete" button sits beside the row link */
-.mw-row.mw-ready {
+/* row buttons sit beside the row link; a review has its note, command and buttons below it */
+.mw-row.mw-acting {
   display: flex;
   align-items: center;
 }
-.mw-ready .mw-link {
+.mw-acting .mw-link {
   flex: 1 1 0;
   width: auto;
   min-width: 0;
 }
-.mw-ready .row-mark-done {
+.mw-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.mw-acting .mw-actions {
   flex: none;
   margin-right: 0.75rem;
 }
-/* /ready to close */
+.mw-review .review-note,
+.mw-review .review-cmd,
+.mw-review .mw-actions {
+  margin: 0 0.75rem 0.5rem;
+}
+/* review actions in the task panel */
+.review-actions {
+  margin-top: 8px;
+}
+.review-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.review-note {
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius);
+  background: var(--color-tint);
+}
+.review-note-body {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.review-note-body > :first-child {
+  margin-top: 0;
+}
+.review-note-body > :last-child {
+  margin-bottom: 0;
+}
+/* every block in whole lines of 1.5em, so the folded height (four lines) never cuts a line */
+.review-note-body :is(p, ul, ol, blockquote, pre, table, hr, h1, h2, h3, h4, h5, h6) {
+  margin-block: 0 1.5em;
+}
+.review-note-body li > :is(p, ul, ol) {
+  margin-block: 0;
+}
+.review-note-body :is(h1, h2, h3, h4, h5, h6, pre) {
+  font-size: inherit;
+  line-height: inherit;
+}
+.review-note-body :is(pre, blockquote, th, td) {
+  padding-block: 0;
+}
+/* inline code in its own font must not make its line taller */
+.review-note-body code {
+  line-height: 1;
+}
+.review-note-body.folded {
+  max-height: 6em;
+  overflow: hidden;
+}
+/* folded: no blank lines between blocks, so all four lines carry text */
+.review-note-body.folded * {
+  margin-block: 0;
+}
+.review-note-toggle[hidden] {
+  display: none;
+}
+.review-cmd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.review-cmd code {
+  flex: 1 1 14rem;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mw-list[hidden],
+.mw-row[hidden] {
+  display: none;
+}
+.mw-fold {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+.mw-fold::before {
+  content: "▸ " / "";
+}
+.mw-fold[aria-expanded="true"]::before {
+  content: "▾ " / "";
+}
+.mw-more {
+  margin-top: 0.4rem;
+}
 .mw-code,
 .mw-project,
 .mw-date,
-.mw-person {
+.mw-person,
+.mw-via,
+.mw-reason {
   font-size: 13px;
   color: var(--color-text-muted);
 }
@@ -3289,6 +3395,14 @@ a.mw-link {
   cursor: pointer;
 }
 /* /my work shell */
+
+/* new date dialog */
+.resched-list {
+  margin: 0 0 0.75rem;
+  padding-left: 1.2em;
+  overflow-wrap: anywhere;
+}
+/* /new date dialog */
 
 /* ---- per-row Log progress button: sits under the read-only slider, right-aligned, wraps inside the progress cell */
 .row-progress {

@@ -23,7 +23,7 @@ type MilestoneFactsRow = {
   gate: number;
   latest: string | null;
 };
-type WpFactsRow = { project_id: string; code: string | null; title: string; status: string; end_date: string | null };
+type WpFactsRow = { project_id: string; code: string | null; title: string; status: string; end_date: string | null; waiting_until: string | null };
 type RiskFactsRow = { project_id: string; title: string; score: number };
 
 /** The health thresholds from the policy. */
@@ -103,7 +103,7 @@ export async function healthByProject(db: D1Database, today: string, projectIds?
       .bind(filter),
     db
       .prepare(
-        `SELECT w.project_id, w.code, w.title, w.status, w.end_date
+        `SELECT w.project_id, w.code, w.title, w.status, w.end_date, w.waiting_until
          FROM workpackage w JOIN project p ON p.id = w.project_id
          WHERE ${LIVE("w")} AND ${LIVE("p")} AND ${inScope("w.project_id")}`,
       )
@@ -141,7 +141,9 @@ export async function healthByProject(db: D1Database, today: string, projectIds?
     });
   }
   for (const w of wps.results as WpFactsRow[]) {
-    facts.get(w.project_id)?.workpackages.push({ code: w.code, title: w.title, status: w.status, end_date: w.end_date });
+    facts
+      .get(w.project_id)
+      ?.workpackages.push({ code: w.code, title: w.title, status: w.status, end_date: w.end_date, waiting_until: w.waiting_until });
   }
   for (const r of risks.results as RiskFactsRow[]) {
     facts.get(r.project_id)?.high_risks.push({ title: r.title, score: r.score });

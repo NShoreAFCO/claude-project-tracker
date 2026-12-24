@@ -57,7 +57,8 @@ import {
   markText,
 } from "./wp-tree.js";
 import { decisionDialog, baselineDialog } from "./gates-ui.js";
-import { taskName, panelParts, closeTaskPanel } from "./task-panel.js";
+import { taskName, panelParts, closeTaskPanel, waitingText } from "./task-panel.js";
+import { reviewCommand, reviewButtons } from "./review-ui.js";
 
 /** Re-renders, then puts keyboard focus back on the control that was toggled (the render replaces it). */
 export function renderRefocus(render, find) {
@@ -625,7 +626,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
 
     const dates =
       w.start_date || w.end_date
-        ? h("span.meta", `${fmtDate(w.start_date)} – ${fmtDate(w.end_date)}`, " ", lateChip(lateness(w.end_date, w.status)))
+        ? h("span.meta", `${fmtDate(w.start_date)} – ${fmtDate(w.end_date)}`, " ", lateChip(lateness(w.end_date, w.status, undefined, { until: w.waiting_until })))
         : null;
     const lockingMilestone = w.locked ? lockingGate(w, detail.milestones, detail.workpackages) : null;
     const name = lockingMilestone?.title || "";
@@ -695,7 +696,11 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
         schedMeta.length ? h("div.meta", schedMeta) : null,
         issueList(w, titleOf),
         w.blocked_by ? h("div.blocked", `${t("blockedBy")}: `, blockedLabel(w.blocked_by), blockedAge(w)) : null,
-        w.waiting_reason ? h("div.blocked", `${t("fWaitingReason")}: ${w.waiting_reason}`) : null,
+        w.waiting_until
+          ? h("div.blocked", waitingText(w))
+          : w.waiting_reason
+            ? h("div.blocked", `${t("fWaitingReason")}: ${w.waiting_reason}`)
+            : null,
         w.drop_reason ? h("div.blocked", `${t("fDropReason")}: ${w.drop_reason}`) : null,
       ].filter(Boolean),
     });
@@ -732,8 +737,10 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
         setTab("context", { owner_kind: "workpackage", owner_id: w.id });
         openDocViewer(d.id);
       },
+      sentBack: detail.sent_back?.[w.id],
+      reviewActions: w.status === "review" ? reviewParts(w, leave) : null,
       actions: [
-        markDoneRowButton(id, w, leave, closeContext()),
+        w.status === "review" ? null : markDoneRowButton(id, w, leave, closeContext()),
         writeBtn(t("edit"), () => {
           const after = leave();
           Promise.resolve(wpForm(id, w, detail.workpackages, null, detail.milestones)).then(after);
@@ -741,6 +748,13 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       ],
       onClose: () => closeTaskPanel({ focus: true }),
     });
+  }
+  /** Command, "Mark complete" (at any progress) and "Send back" under the check note of a work package in review. */
+  function reviewParts(w, before) {
+    const canComplete = !w.locked && can(w.verification === "sign_off" ? "verify_sign_off" : "write");
+    const buttons = reviewButtons(id, w, { canComplete, before });
+    const command = reviewCommand(w.review_command);
+    return command || buttons.length ? h("div.review-actions", command, buttons.length ? h("div.review-buttons", buttons) : null) : null;
   }
   // /task panel
 

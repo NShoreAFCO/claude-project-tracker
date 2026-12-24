@@ -91,6 +91,7 @@ export default {
     abandoned: "Aufgegeben",
     todo: "Offen",
     doing: "In Arbeit",
+    review: "Wartet auf Prüfung",
     blocked: "Blockiert",
     waiting: "Wartet",
     dropped: "Verworfen",
@@ -283,6 +284,20 @@ export default {
   fDecisionMaker: "Entscheider/in",
   fStakeholders: "Wichtige Stakeholder",
   fWaitingReason: "Grund für das Warten",
+  // review and check-back date
+  fWaitingUntil: "Erneut nachfragen am",
+  fReviewCheck: "Was zu prüfen ist",
+  fReviewCommand: "Befehl (optional)",
+  reviewCommandHint: "Eine Zeile. Der Tracker zeigt und kopiert ihn nur, er führt ihn nie aus.",
+  fReviewer: "Prüfer/in",
+  reviewerOwner: "(die verantwortliche Person)",
+  taskPanelToCheck: "Zu prüfen",
+  taskPanelReviewer: "Prüfer/in: {name}",
+  taskPanelNoReviewer: "Keine Prüfperson benannt.",
+  taskPanelSentBack: "Zurückgegeben",
+  taskPanelSentBackBy: "Von {name} am {date}",
+  waitingOnUntil: "Wartet auf {reason} bis {date}",
+  waitingUntil: "Wartet bis {date}",
   fDropReason: "Grund für das Verwerfen",
   role: { owner: "Verantwortliche/r", sponsor: "Auftraggeber/in", decision_maker: "Entscheider/in" },
   filterOwner: "Verantwortliche/r",
@@ -307,6 +322,7 @@ export default {
   followsProject: "Folgt auf",
   followedByProject: "Folgeprojekt",
   wpInProgress: "In Arbeit",
+  wpInReview: "In Prüfung",
   wpWaitingBlocked: "Wartet / blockiert",
 
   // closure dialog
@@ -361,7 +377,14 @@ export default {
   purge: "Endgültig löschen",
   purged: "Endgültig gelöscht.",
   confirmPurge: "„{name}“ endgültig löschen? Das kann nicht rückgängig gemacht werden.",
+  warnCode: {
+    REVIEWER_MISSING: "Keine Prüfperson bestimmbar: Der Eintrag erscheint bei Projektverantwortung und Entscheidung.",
+    OWNER_NOT_FOUND: "{field} „{value}“: keine passende Person, als Text gespeichert.",
+    OWNER_AMBIGUOUS: "{field} „{value}“: mehrere passende Personen, als Text gespeichert.",
+  },
   errCode: {
+    REVIEW_NOTE_MISSING: "Eine Prüfung braucht eine Notiz: Beschreiben Sie, was zu prüfen ist.",
+    WP_NOT_OPEN: "Dieses Arbeitspaket ist erledigt oder verworfen. Öffnen Sie es erneut, bevor Sie einen neuen Termin setzen.",
     PROJECT_CLOSED:
       "Das Projekt ist abgeschlossen: Arbeitspakete können nicht hinzugefügt oder wieder geöffnet werden. Öffnen Sie zuerst das Projekt erneut.",
     PARENT_DELETED: "Stellen Sie zuerst das übergeordnete Element wieder her; es liegt noch im Papierkorb.",
@@ -371,6 +394,8 @@ export default {
     CLOSURE_FIELDS_MISSING: "Zum Abschließen fehlt: {fields}.",
     DROP_REASON_MISSING: "Ein verworfenes Arbeitspaket braucht einen Grund.",
     OPEN_SUBWPS: "Es gibt offene Unterpakete: {list}. Erledigen oder verwerfen Sie diese zuerst.",
+    REVIEW_NEEDS_OPEN: "Dieses Arbeitspaket ist erledigt oder verworfen. Öffnen Sie es erneut, bevor Sie um eine Prüfung bitten.",
+    NOT_IN_REVIEW: "Dieses Arbeitspaket ist nicht mehr in Prüfung.",
     PARENT_DROPPED:
       "Ein übergeordnetes Arbeitspaket ist verworfen: darunter kann keine offene Arbeit liegen. Öffnen Sie es zuerst erneut oder wählen Sie ein anderes übergeordnetes Arbeitspaket.",
     PARENT_PROGRESS:
@@ -758,22 +783,29 @@ export default {
   // my work
   mw: {
     title: "Meine Arbeit",
+    check: "Wartet auf Ihre Prüfung",
     decisions: "Entscheidungen, die auf mich warten",
-    overdue: "Überfällig",
-    due14: "Fällig in 14 Tagen",
-    blocked: "Wartend oder blockiert",
+    ask: "Nachfragen",
+    doNext: "Als Nächstes",
+    later: "Später und wartend",
     recent: "Zuletzt geändert",
     empty: {
+      check: "Nichts wartet auf Ihre Prüfung.",
       decisions: "Keine Entscheidungen offen.",
-      overdue: "Nichts überfällig.",
-      due14: "Nichts in den nächsten 14 Tagen fällig.",
-      blocked: "Nichts wartend oder blockiert.",
+      ask: "Nachfragen: nichts fällig.",
+      doNext: "Als Nächstes: nichts.",
+      stale: "Nichts braucht einen neuen Termin.",
+      later: "Später und wartend: nichts.",
       recent: "Keine Änderungen in den letzten 7 Tagen.",
-      // ready to close
-      ready: "Nichts wartet auf Ihren Abschluss.",
     },
+    staleTitle: "Braucht einen neuen Termin ({n})",
+    showAll: "Alle anzeigen ({n})",
+    showLess: "Weniger anzeigen",
+    newDate: "Neuer Termin",
+    viaProject: "über das Projekt",
+    locked: "Gesperrt: Gate oder Meilenstein nicht erreicht",
+    waitingOn: "Wartet auf {reason}",
     // ready to close
-    ready: "Bereit zum Abschluss",
     signOff: "Abnahme",
     // /ready to close
     reached: "Erreicht",
@@ -783,6 +815,19 @@ export default {
     allProjects: "Alle Projekte",
   },
   // /my work
+  // review parts
+  review: {
+    showMore: "Mehr anzeigen",
+    showLess: "Weniger anzeigen",
+    copyCommand: "Befehl kopieren",
+    sendBack: "Zurückgeben…",
+    sendBackTitle: "Zurückgeben: {name}",
+    sendBackHint: "Das Arbeitspaket geht zurück auf „In Arbeit“.",
+    sendBackSubmit: "Zurückgeben",
+    comment: "Was fehlt?",
+    sentBack: "Zurückgegeben.",
+  },
+  // /review parts
   // my work shell
   navWork: "Meine Arbeit",
   mwShell: {
@@ -867,11 +912,41 @@ export default {
       wps: "Arbeitspakete",
       activity: "Letzte Aktivität",
     },
-    wp: { open: "{n} offen", in_progress: "{n} in Arbeit", waiting_blocked: "{n} wartend oder blockiert", done: "{n} erledigt" },
+    wp: { open: "{n} offen", in_progress: "{n} in Arbeit", in_review: "{n} in Prüfung", waiting_blocked: "{n} wartend oder blockiert", done: "{n} erledigt" },
     empty: "Keine Projekte entsprechen den Filtern.",
     view: "Ansicht",
     cards: "Karten",
     rows: "Liste",
   },
   // /list mode
+  // new date dialog
+  resched: {
+    title: "Neuer Termin: {name}",
+    date: "Neues Enddatum",
+    loading: "Es wird berechnet, was sich verschiebt…",
+    moves: "Was sich verschiebt",
+    notMoved: "Wird nicht verschoben",
+    notes: "Bitte prüfen",
+    span: "{from} → {to}",
+    reason: {
+      done: "bereits erledigt",
+      dropped: "verworfen",
+      locked: "durch ein Gate gesperrt",
+      undated: "Start- oder Enddatum fehlt",
+      cycle: "Teil einer zirkulären Abhängigkeit oder dahinter",
+    },
+    noteParent: "{label} endet am {date}, vor {item} ({end}).",
+    noteMilestone: "Meilenstein {label} ist am {date} fällig, bevor {item} endet ({end}).",
+    noteGate: "Gate {label} ist am {date} fällig, bevor {item} endet ({end}).",
+    save: "Speichern",
+    onlyThis: "Nur dieses",
+    moveToo: "Diese mitverschieben ({n})",
+    changed: "Inzwischen hat sich etwas geändert. Die Vorschau wurde neu geladen; bitte prüfen Sie sie erneut.",
+    waitingLink: "Ich warte auf jemanden",
+    dateLink: "Stattdessen neuen Termin setzen",
+    reasonLabel: "Warten auf",
+    checkBack: "Wieder nachfragen am",
+    checkBackPast: "Das Datum zum Nachfragen muss heute oder später sein.",
+  },
+  // /new date dialog
 };

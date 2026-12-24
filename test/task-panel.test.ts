@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatch, FEl, installFakeDom, type FDoc } from "./fake-dom";
 
-const api = vi.hoisted(() => ({ project: vi.fn(), persons: vi.fn(async () => []), events: vi.fn(async () => []) }));
+const api = vi.hoisted(() => ({ project: vi.fn(), persons: vi.fn(async () => []), events: vi.fn(async () => []), sendBack: vi.fn() }));
 vi.mock("../public/js/api.js", async (orig) => ({ ...(await orig<object>()), api }));
 vi.mock("../public/js/access.js", async (orig) => ({ ...(await orig<object>()), can: () => true, gate: (el: unknown) => el }));
 const ctx = vi.hoisted(() => ({ renderContextPanel: vi.fn(), openDocViewer: vi.fn() }));
@@ -15,6 +15,8 @@ vi.mock("../public/js/forms.js", async (orig) => ({ ...(await orig<object>()), .
 import { panelPlacement } from "../public/js/task-panel.js";
 // @ts-expect-error plain browser module without types
 import { openProject } from "../public/js/project.js";
+// @ts-expect-error plain browser module without types
+import { fmtDate } from "../public/js/i18n.js";
 
 const wp = (id: string, code: string, title: string, extra: Record<string, unknown> = {}, children: any[] = []) => ({
   id,
@@ -139,6 +141,19 @@ describe("task panel in the project dialog", () => {
   /** Lets the dialog's result reach the caller. */
   const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+  it("shows an open sent-back comment first, as plain text with the person and the day", async () => {
+    const comment = "The **total** is missing.\nSee page 2.";
+    api.project.mockImplementation(async () => ({ ...detail(), sent_back: { a: { comment, by: "Rita", at: "2026-12-24T17:30:00.000Z" } } }));
+    await open();
+    dispatch(doc, name("a"), "click");
+    const body = panel("a").querySelector(".wp-panel-body")!;
+    expect(body.childNodes[0].textContent).toBe("Sent back");
+    expect(body.childNodes[1].textContent).toBe(`By Rita on ${fmtDate("2026-12-24")}`);
+    expect(body.querySelector(".wp-panel-sent-back")!.textContent).toBe(comment);
+    dispatch(doc, name("b"), "click");
+    expect(panel("b").querySelector(".wp-panel-sent-back")).toBeNull();
+  });
+
   it("the name is a button that toggles its panel; the folded description line is gone", async () => {
     await open();
     const btn = name("a");
@@ -160,6 +175,25 @@ describe("task panel in the project dialog", () => {
     dispatch(doc, btn, "click");
     expect(btn.getAttribute("aria-expanded")).toBe("false");
     expect(isOpen("a")).toBe(false);
+  });
+
+  it("a waiting row names reason and check-back date and has no overdue chip before that day", async () => {
+    const waiting = (id: string, extra: Record<string, unknown>) => wp(id, id, `Row ${id}`, { status: "waiting", end_date: "2026-01-05", ...extra });
+    api.project.mockImplementation(async () => ({
+      ...detail(),
+      workpackages: [
+        waiting("both", { waiting_reason: "the vendor", waiting_until: "2099-02-01" }),
+        waiting("date", { waiting_until: "2099-02-01" }),
+        waiting("reason", { waiting_reason: "the vendor" }),
+      ],
+    }));
+    await open();
+    const line = (id: string) => row(id).querySelectorAll("div.blocked").map((e: FEl) => e.textContent);
+    const date = fmtDate("2099-02-01");
+    expect(line("both")).toEqual([`Waiting on the vendor until ${date}`]);
+    expect(line("date")).toEqual([`Waiting until ${date}`]);
+    expect(line("reason")).toEqual(["Reason for waiting: the vendor"]);
+    expect(["both", "date", "reason"].map((id) => row(id).querySelectorAll(".chip.late").length)).toEqual([0, 0, 1]);
   });
 
   it("marks only rows with a description, with a text alternative", async () => {
@@ -282,6 +316,52 @@ describe("task panel in the project dialog", () => {
     await settled();
     dispatch(doc, doc.querySelectorAll("button.fold-toggle")[0], "click"); // stands in for that render
     expect(doc.activeElement).toBe(name("a"));
+  });
+
+  const inReview = () => ({
+    ...detail(),
+    workpackages: [wp("r", "WP3", "Check me", { status: "review", version: 2, progress: 30, review_check_md: "Look at **this**", review_command: "run it" })],
+  });
+
+  it("a work package in review shows the note once, the command, Mark complete and Send back", async () => {
+    api.project.mockImplementation(async () => inReview());
+    await open();
+    dispatch(doc, name("r"), "click");
+    const p = panel("r");
+    expect(p.querySelectorAll("div.md")).toHaveLength(1);
+    const actions = p.querySelector(".review-actions")!;
+    expect(actions.querySelector("code")!.textContent).toBe("run it");
+    expect(actions.querySelector(".review-buttons")!.querySelectorAll("button").map((b) => b.textContent)).toEqual(["Mark complete", "Send back…"]);
+    // at 30 % too, and not a second time in the footer
+    expect(p.querySelectorAll("button.row-mark-done")).toHaveLength(1);
+    expect(p.querySelector(".wp-panel-actions")!.textContent).toBe("Edit");
+    dispatch(doc, actions.querySelector("button.row-mark-done")!, "click");
+    expect(forms.markCompleteDialog).toHaveBeenCalledWith("alpha", expect.objectContaining({ id: "r", version: 2 }));
+    expect(isOpen("r")).toBe(false);
+  });
+
+  it("Send back closes the panel and the reload puts the focus back on the name", async () => {
+    api.project.mockImplementation(async () => inReview());
+    api.sendBack.mockResolvedValue({});
+    vi.stubGlobal("window", { addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => true, matchMedia: () => ({ matches: false }) });
+    // the form dialog focuses its first field by a selector list, which fake-dom does not parse
+    const query = FEl.prototype.querySelector;
+    vi.spyOn(FEl.prototype, "querySelector").mockImplementation(function (this: FEl, sel: string) {
+      return (sel.includes(",") ? null : query.call(this, sel)) as FEl;
+    });
+    await open();
+    dispatch(doc, name("r"), "click");
+    dispatch(doc, panel("r").querySelector("button.row-send-back")!, "click");
+    expect(isOpen("r")).toBe(false);
+    const dialog = doc.body.querySelectorAll("dialog")[1];
+    dialog.querySelector("textarea")!.value = "one part is missing";
+    dispatch(doc, dialog.querySelector("form")!, "submit");
+    await settled();
+    await settled();
+    expect(api.sendBack).toHaveBeenCalledWith("r", "one part is missing", 2);
+    dispatch(doc, doc.querySelectorAll("button.fold-toggle")[0], "click"); // stands in for the reload render
+    expect(doc.activeElement).toBe(name("r"));
+    vi.restoreAllMocks();
   });
 
   it("a render closes an open panel", async () => {

@@ -5,6 +5,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { call, installTestKeys, serviceJwt, testCaller, userJwt } from "./helpers";
 import { gatedPlan } from "./fixtures/gated-plan";
+import { STARTS } from "./fixtures/starts";
 import { createProject, listProjects } from "../src/data/projects";
 import { upsertWorkpackage } from "../src/data/workpackages";
 import { listMilestones, lockedWpIds, upsertMilestone } from "../src/data/milestones";
@@ -158,16 +159,16 @@ describe("gate lock until reached", () => {
   });
 });
 
-describe("start writes re-check the lock (go recorded, requires unfinished)", () => {
+describe.each(STARTS)("start writes re-check the lock (go recorded, requires unfinished) (start: %s)", (_name, start) => {
   it("MCP: all five writes refused with GATE_LOCKED, then succeed once the requires WP is done", async () => {
     const g = await gated();
     const target = await createProject(db, { title: `QoL target ${++n}`, owner: "Owner" }, SYS);
     await recordGateDecision(db, g.m1, { decision: "go" }, DM);
     const writes: Array<[string, Record<string, unknown>]> = [
-      ["upsert_workpackage", { project_id: g.p.id, id: g.wp2, status: "doing" }],
+      ["upsert_workpackage", { project_id: g.p.id, id: g.wp2, ...start }],
       ["upsert_workpackage", { project_id: g.p.id, id: g.wp2, progress: 10 }],
       ["log_progress", { project_id: g.p.id, summary: "worked", workpackage_id: g.wp2, progress: 20 }],
-      ["upsert_workpackage", { project_id: g.p.id, title: "started child", parent_id: g.wp2, status: "doing" }],
+      ["upsert_workpackage", { project_id: g.p.id, title: "started child", parent_id: g.wp2, ...start }],
       ["move_workpackages", { project_id: g.p.id, to_project_id: target.id, ids: [g.wp2] }],
     ];
     for (const [tool, args] of writes) {
@@ -191,10 +192,10 @@ describe("start writes re-check the lock (go recorded, requires unfinished)", ()
     const g = await gated();
     await recordGateDecision(db, g.m1, { decision: "go" }, DM);
     const writes: Array<[string, string, Record<string, unknown>]> = [
-      [`/api/workpackages/${g.wp2}`, "PATCH", { project_id: g.p.id, status: "doing" }],
+      [`/api/workpackages/${g.wp2}`, "PATCH", { project_id: g.p.id, ...start }],
       [`/api/workpackages/${g.wp2}`, "PATCH", { project_id: g.p.id, progress: 10 }],
       ["/api/progress", "POST", { project_id: g.p.id, summary: "worked", workpackage_id: g.wp2, progress: 20 }],
-      ["/api/workpackages", "POST", { project_id: g.p.id, title: "started child", parent_id: g.wp2, status: "doing" }],
+      ["/api/workpackages", "POST", { project_id: g.p.id, title: "started child", parent_id: g.wp2, ...start }],
     ];
     for (const [path, method, payload] of writes) {
       const r = await rest(path, method, payload);

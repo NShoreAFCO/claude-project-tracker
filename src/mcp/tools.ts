@@ -20,8 +20,9 @@ import { moveWorkpackages } from "../data/rules";
 import { HUMAN_DEFAULT, PROJECT_CATEGORIES, WP_CATEGORIES } from "../data/categories";
 import { ConflictError, NotFoundError, ValidationError, utf8Bytes } from "../data/util";
 import { listPersons, upsertPerson } from "../data/persons";
-import { summary as portfolioSummary } from "../data/portfolio";
-import type { PersonRow } from "../types";
+import { myOpenLeaves, summary as portfolioSummary } from "../data/portfolio";
+import { compactResult } from "./compact";
+import { WP_STATUSES, type PersonRow } from "../types";
 import { POLICY } from "../policy";
 import { VERIFICATIONS } from "../data/rules";
 import { GUIDE_TOPICS, guideText } from "./guide";
@@ -32,7 +33,7 @@ const projectOriginSchema = z.enum(["claude-web", "claude-code", "manual", "mixe
 
 const progressModeSchema = z.enum(["derived", "manual"]);
 
-const workpackageStatusSchema = z.enum(["todo", "doing", "blocked", "waiting", "done", "dropped"]);
+const workpackageStatusSchema = z.enum(WP_STATUSES);
 
 const branchKindSchema = z.enum(["branch", "fork", "worktree"]);
 
@@ -136,6 +137,10 @@ const wpFields = {
   blocked_by: optionalText("wp:<id>, ms:<id>, ext:<reason> or free text."),
   blocked_since: optionalDate("Default today on status blocked."),
   waiting_reason: optionalText(),
+  waiting_until: optionalDate("Check-back date, today or later; status waiting only."),
+  reviewer: optionalText("Id, email or exact name."),
+  review_check_md: optionalText("What the reviewer checks."),
+  review_command: optionalText("One line to copy."),
   drop_reason: optionalText("Required for status dropped."),
   progress: z.number().min(0).max(100).optional(),
   weight: z.number().positive().optional().describe("Person-days (PD); also weights progress."),
@@ -1066,6 +1071,22 @@ export function registerTools(reg: Reg): void {
       readOnly: true,
     },
     async (_args, tc) => portfolioSummary(tc.db, new Date().toISOString().slice(0, 10)),
+  );
+
+  reg(
+    "list_my_workpackages",
+    {
+      title: "List my workpackages",
+      description:
+        "Open work packages of the logged-in person across open projects, without parents, nearest end date first: assigned to them, or unassigned in a project they own.",
+      inputSchema: z.object({
+        assigned_only: z.boolean().optional().describe("Only those assigned to the person."),
+        project_id: z.string().optional(),
+      }),
+      readOnly: true,
+    },
+    // A string skips the wrapper's compaction, which would drop an empty list: `workpackages` must always be there.
+    async (args, tc) => JSON.stringify({ workpackages: compactResult(await myOpenLeaves(tc.db, tc.by.personId, args)) }),
   );
 
   reg(

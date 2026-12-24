@@ -109,6 +109,8 @@ export const REST_ACTIONS: Readonly<Record<string, Action>> = {
   "GET /api/me/recent": "read",
   // ready to close (what the caller may close is checked in the data layer)
   "GET /api/workpackages/ready": "read",
+  // waiting for my check (viewers get an empty list in the data layer)
+  "GET /api/workpackages/reviews": "read",
   "GET /api/persons/me/dashboard": "read",
   "PUT /api/persons/me/dashboard": "read",
   // work packages (completing or verifying a sign_off WP also needs "verify_sign_off", checked in the data layer)
@@ -117,6 +119,8 @@ export const REST_ACTIONS: Readonly<Record<string, Action>> = {
   "PATCH /api/workpackages/:id": "write",
   "DELETE /api/workpackages/:id": "write",
   "POST /api/workpackages/:id/gate-override": "write",
+  "POST /api/workpackages/:id/send-back": "write",
+  "POST /api/workpackages/:id/reschedule": "write",
   // milestones and gates
   "GET /api/milestones": "read",
   "POST /api/milestones": "write",
@@ -203,6 +207,7 @@ export const TOOL_ACTIONS: Readonly<Record<string, Action>> = {
   delete_context: "write",
   set_context_meta: "write",
   get_portfolio_summary: "read",
+  list_my_workpackages: "read",
   list_persons: "read",
   upsert_person: "write",
 };
