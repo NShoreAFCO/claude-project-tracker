@@ -52,6 +52,8 @@ describe("In progress rule", () => {
   const leaf = (status: string, progress: number) => wp("x", "X", "x", { status, progress });
   it("counts doing and anything started, not done, dropped or at 100 %", () => {
     expect(isInProgress(leaf("doing", 0))).toBe(true);
+    expect(isInProgress(leaf("review", 0))).toBe(true);
+    expect(isInProgress(leaf("review", 100))).toBe(false);
     expect(isInProgress(leaf("todo", 30))).toBe(true);
     expect(isInProgress(leaf("blocked", 30))).toBe(true);
     expect(isInProgress(leaf("waiting", 70))).toBe(true);

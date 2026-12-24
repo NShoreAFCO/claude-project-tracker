@@ -94,7 +94,7 @@ describe("MCP size budgets", () => {
     // Portfolio summary, people and guide.
     measured.def_list_persons = JSON.stringify(tools.find((t) => t.name === "list_persons")).length;
     measured.def_list_my_workpackages = JSON.stringify(tools.find((t) => t.name === "list_my_workpackages")).length;
-    measured.res_portfolio_summary =len(await call("get_portfolio_summary", {}));
+    measured.res_portfolio_summary = len(await call("get_portfolio_summary", {}));
     measured.res_list_persons = len(await call("list_persons", {}));
     measured.res_list_persons_project = len(await call("list_persons", { project_id: p.id }));
     measured.res_guide_index = len(await call("get_guide", {}));

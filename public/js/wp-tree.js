@@ -289,13 +289,13 @@ export const normaliseForSearch = (s) => foldText(String(s ?? "")).replace(/\s+/
 /** The words of a query in search form; none for an empty query (text filter off). */
 export const searchWords = (q) => normaliseForSearch(q).split(" ").filter(Boolean);
 
-/** Started and not finished: status doing, or progress between 0 and 100 (a parent by its effective progress). */
+/** Started and not finished: status doing or review, or progress between 0 and 100 (a parent by its effective progress). */
 export function isInProgress(w) {
   if (isDoneWp(w)) return false;
   const p = Number(w.children?.length ? w.effective_progress : w.progress);
   // at 100 % it only waits to be closed
   if (p >= 100) return false;
-  return w.status === "doing" || p > 0;
+  return w.status === "doing" || w.status === "review" || p > 0;
 }
 
 /** True when every word occurs in the code, the title or the description. */

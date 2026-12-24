@@ -327,8 +327,8 @@ export const childrenDropped = (wp: Pick<WorkpackageRow, "id" | "code" | "title"
 
 /**
  * An ancestor that was reopened although a gate locks it, and is still locked after the write: a reopen that leaves it
- * unstarted for the lock (todo, or doing only through overridden work) passes. One that would make it count as started
- * is a start and refused (GATE_LOCKED).
+ * unstarted for the lock (todo without progress of its own, or doing only through overridden work) passes. One that
+ * would make it count as started is a start and refused (GATE_LOCKED), usually a done ancestor: it keeps its progress.
  */
 export type ParentGateLocked = {
   code: "PARENT_GATE_LOCKED";

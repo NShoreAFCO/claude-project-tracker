@@ -55,6 +55,15 @@ test("startEvidence: status change to doing and progress above 0 count", () => {
   );
 });
 
+test("a change to review is start evidence, and a WP in review gets a fallback start", () => {
+  const events = [ev({ action: "update", ts: "2026-03-01T00:00:00Z", diff_json: JSON.stringify({ status: ["todo", "review"] }) })];
+  assert.deepEqual(
+    startEvidence(wp({ status: "review" }), events).map((e) => e.date),
+    ["2026-03-01"],
+  );
+  assert.deepEqual(proposeWp(wp({ status: "review" }), ctx()).start, { value: "2026-01-05", source: "project start" });
+});
+
 test("proposeWp: earliest progress event wins over every fallback", () => {
   const p = proposeWp(
     wp(),
