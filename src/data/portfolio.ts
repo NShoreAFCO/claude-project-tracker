@@ -4,11 +4,11 @@
 import type { ProjectRow, PersonRefOut, WorkpackageRow } from "../types";
 import { effectiveCategories, isHuman } from "./categories";
 import { computeWpProgress } from "./progress";
-import { LIVE } from "./util";
+import { ForbiddenError, LIVE, NotFoundError } from "./util";
 import { isStale, staleDaysFor } from "./activity";
 import { INSTANCE } from "../generated/instance";
 import { POLICY } from "../policy";
-import { latestDecisionSql } from "./gates";
+import { gateLockedSql, latestDecisionSql } from "./gates";
 import { riskSummaries } from "./risks";
 import { personOuts, personRefOut } from "./persons";
 import { healthByProject, healthReasonTexts } from "./health";
@@ -421,6 +421,68 @@ export async function mineWorkpackages(
     .all<PortfolioWpRow>();
 
   return toPortfolioWps(db, opts.human_only ? await onlyHuman(db, result.results) : result.results);
+}
+
+export type MyWorkpackage = {
+  id: string;
+  project_id: string;
+  project_title: string;
+  code: string | null;
+  title: string;
+  status: string;
+  end_date: string | null;
+  human: boolean;
+  verification: string;
+  locked: boolean;
+};
+
+/**
+ * The caller's open leaf WPs of open projects, for MCP clients (`list_my_workpackages`). Mine as in mineWorkpackages.
+ * A leaf has no live sub-WP that is not dropped. Complete, never cut: a client may read "not listed" as "not open".
+ */
+export async function myOpenLeaves(
+  db: D1Database,
+  personId: string | null,
+  opts: { assigned_only?: boolean; project_id?: string } = {},
+): Promise<MyWorkpackage[]> {
+  if (personId === null) throw new ForbiddenError("this login has no person, so it has no work packages of its own");
+  if (opts.project_id !== undefined) {
+    const known = await db.prepare(`SELECT 1 AS hit FROM project WHERE id = ? AND ${LIVE()}`).bind(opts.project_id).first();
+    if (!known) throw new NotFoundError(`project ${opts.project_id} not found`);
+  }
+  const own = mineOwnership(personId, opts.assigned_only);
+  const { results } = await db
+    .prepare(
+      `
+      SELECT w.id, w.project_id, p.title AS project_title, w.code, w.title, w.status, w.end_date, w.verification,
+        w.human, w.category, w.parent_id, ${gateLockedSql("w")} AS locked
+      FROM workpackage w
+      JOIN project p ON p.id = w.project_id
+      WHERE ${LIVE("w")}
+        AND ${LIVE("p")}
+        AND p.status NOT IN ('done', 'abandoned')
+        AND w.status NOT IN ('done', 'dropped')
+        AND NOT EXISTS (SELECT 1 FROM workpackage c WHERE c.parent_id = w.id AND c.deleted_at IS NULL AND c.status != 'dropped')
+        AND ${own.sql}
+        ${opts.project_id !== undefined ? "AND w.project_id = ?" : ""}
+      ORDER BY w.end_date IS NULL, w.end_date, p.title, w.sort, w.id
+    `,
+    )
+    .bind(...own.params, ...(opts.project_id !== undefined ? [opts.project_id] : []))
+    .all<PortfolioWpRow & { verification: string; locked: number }>();
+  const human = new Set((await onlyHuman(db, results)).map((r) => r.id));
+  return results.map((r) => ({
+    id: r.id,
+    project_id: r.project_id,
+    project_title: r.project_title,
+    code: r.code ?? null,
+    title: r.title,
+    status: r.status,
+    end_date: r.end_date,
+    human: human.has(r.id),
+    verification: r.verification,
+    locked: r.locked === 1,
+  }));
 }
 
 /** Open (todo|doing|blocked|waiting) live leaf WPs of open projects, any owner, nearest end date first. */

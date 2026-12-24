@@ -203,6 +203,7 @@ export const TOOL_ACTIONS: Readonly<Record<string, Action>> = {
   delete_context: "write",
   set_context_meta: "write",
   get_portfolio_summary: "read",
+  list_my_workpackages: "read",
   list_persons: "read",
   upsert_person: "write",
 };
