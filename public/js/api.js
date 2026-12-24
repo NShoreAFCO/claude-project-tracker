@@ -8,9 +8,13 @@ export class ApiError extends Error {
   get isConflict() {
     return this.status === 409;
   }
-  /** Machine-readable reason of a refused transition (409 body `current.code`), e.g. PROJECT_CLOSED. */
+  /**
+   * Machine-readable reason of a refused transition (409 body `current.code`), e.g. PROJECT_CLOSED. A version
+   * conflict carries the stored row instead (it has a `version`); a work package's own `code` is no reason.
+   */
   get code() {
-    return this.body?.current?.code ?? null;
+    const current = this.body?.current;
+    return current?.version === undefined ? (current?.code ?? null) : null;
   }
   get isAuth() {
     return this.status === 401 || this.status === 403;

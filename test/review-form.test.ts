@@ -138,6 +138,43 @@ describe("work package form: body sent", () => {
     expect((await sent(api.updateWp)).reviewer).toBe("b");
   });
 
+  // The server names the owner only on entering review, so later the form has to.
+  const reviewing = (extra: Record<string, unknown>) => wp({ status: "review", review_check_md: "Look", ...extra });
+  const anna = { person_id: "a", name: "Anna" };
+  const bert = { person_id: "b", name: "Bert" };
+
+  it("names the effective owner when \"the owner\" is chosen on an item already in review", async () => {
+    await openForm(reviewing({ owner: anna, effective_owner: anna, reviewer: bert }));
+    control("reviewer").value = "";
+    expect((await sent(api.updateWp)).reviewer).toBe("a");
+  });
+
+  it("names an inherited owner", async () => {
+    await openForm(reviewing({ owner: null, effective_owner: bert }));
+    expect((await sent(api.updateWp)).reviewer).toBe("b");
+  });
+
+  it("names the owner chosen in the same save", async () => {
+    await openForm(reviewing({ owner: anna, effective_owner: anna }));
+    control("owner").value = "b";
+    expect((await sent(api.updateWp)).reviewer).toBe("b");
+  });
+
+  it.each([
+    ["an owner that is free text", { owner: { text: "QA" }, effective_owner: { text: "QA" } }],
+    ["no owner at all", { owner: null, effective_owner: null }],
+  ])("leaves the reviewer empty with %s", async (_name, extra) => {
+    await openForm(reviewing(extra));
+    expect((await sent(api.updateWp)).reviewer).toBeNull();
+  });
+
+  it("leaves the reviewer to the server for an item entering review", async () => {
+    await openForm(wp({ owner: anna, effective_owner: anna }));
+    choose("review");
+    control("review_check_md").value = "Check";
+    expect((await sent(api.updateWp)).reviewer).toBeNull();
+  });
+
   it("creates a work package straight into review", async () => {
     await openForm(null);
     control("title").value = "New";

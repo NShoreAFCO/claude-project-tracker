@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FEl, dispatch, installFakeDom, type FDoc } from "./fake-dom";
 // @ts-expect-error plain browser module without types
-import { api } from "../public/js/api.js";
+import { api, ApiError } from "../public/js/api.js";
 // @ts-expect-error plain browser module without types
 import { rescheduleDialog } from "../public/js/reschedule-dialog.js";
 
@@ -101,6 +101,20 @@ describe("new date dialog", () => {
     expect(spy.mock.calls.filter((c: any[]) => c[1].dry_run)).toHaveLength(2);
     expect(alertText()).toContain("reloaded");
     expect((button("Save") as any).disabled).toBe(false);
+  });
+
+  it("reloads the preview when the conflicting row has a code of its own", async () => {
+    const row = { id: "w1", code: "10.1", title: "Build", version: 4 };
+    const spy = vi.spyOn(api, "rescheduleWp").mockImplementation(async (_id: string, body: any) => {
+      if (body.dry_run) return plan(1);
+      throw new ApiError(409, { error: "version conflict", current: row });
+    });
+    rescheduleDialog("p", WP);
+    await setDate("2030-03-10");
+    await click(button("Save"));
+    await tick();
+    expect(spy.mock.calls.filter((c: any[]) => c[1].dry_run)).toHaveLength(2);
+    expect(alertText()).toContain("reloaded");
   });
 
   it("shows a strict refusal in the dialog", async () => {

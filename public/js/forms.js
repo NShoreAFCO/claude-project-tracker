@@ -499,6 +499,12 @@ export async function wpForm(projectId, existing, tree, parentId = null, milesto
         parent_id: v.parent_id || null,
         human: v.human === "1" ? true : v.human === "0" ? false : null,
       };
+      // the server names the owner as reviewer only on entering review; an item already there gets it from here
+      if (inReview && v.status === "review" && !v.reviewer) {
+        // the owner after this save: the one picked (free text is no person), else the inherited one
+        const owner = v.owner ? persons.find(([id]) => id === v.owner)?.[0] : !w.owner && w.effective_owner?.person_id;
+        if (owner) body.reviewer = owner;
+      }
       if (!existing) {
         const created = await api.createWp(body).catch(plainWords);
         savedToast(created);

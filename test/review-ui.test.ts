@@ -109,4 +109,16 @@ describe("sendBackDialog", () => {
     expect(await done).toEqual({ version: 5 });
     expect(api.sendBack).toHaveBeenLastCalledWith("w1", "again", 4);
   });
+
+  it("asks too when the conflicting row has a code of its own", async () => {
+    const { ApiError } = (await vi.importActual("../public/js/api.js")) as any;
+    api.sendBack.mockRejectedValueOnce(new ApiError(409, { error: "version conflict", current: { code: "WP3", version: 4, title: "One" } }));
+    const done = sendBackDialog("p1", wp);
+    await submit(open()[0], "again");
+    const overwrite = open()[1]?.querySelectorAll("button").find((b) => b.textContent === t("conflictOverwrite"));
+    expect(overwrite).toBeDefined();
+    dispatch(doc, overwrite!, "click");
+    await done;
+    expect(api.sendBack).toHaveBeenLastCalledWith("w1", "again", 4);
+  });
 });
