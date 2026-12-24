@@ -785,7 +785,6 @@ export default {
     decisions: "Entscheidungen, die auf mich warten",
     ask: "Nachfragen",
     doNext: "Als Nächstes",
-    stale: "Braucht einen neuen Termin",
     later: "Später und wartend",
     recent: "Zuletzt geändert",
     empty: {
@@ -802,7 +801,7 @@ export default {
     showLess: "Weniger anzeigen",
     newDate: "Neuer Termin",
     viaProject: "über das Projekt",
-    locked: "Durch ein Gate gesperrt",
+    locked: "Gesperrt: Gate oder Meilenstein nicht erreicht",
     waitingOn: "Wartet auf {reason}",
     // ready to close
     signOff: "Abnahme",

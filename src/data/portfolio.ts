@@ -8,7 +8,7 @@ import { ForbiddenError, LIVE, NotFoundError } from "./util";
 import { isStale, staleDaysFor } from "./activity";
 import { INSTANCE } from "../generated/instance";
 import { POLICY } from "../policy";
-import { gateLockedSql, latestDecisionSql } from "./gates";
+import { gateLockedSql, gatesEnforced, latestDecisionSql } from "./gates";
 import { OPEN_WP_STATUSES } from "./rules";
 import { riskSummaries } from "./risks";
 import { personOuts, personRefOut } from "./persons";
@@ -344,6 +344,14 @@ export function mineOwnership(personId: string, assignedOnly?: boolean): { sql: 
   };
 }
 
+/**
+ * SQL: WP alias `w` is unlocked by a live milestone not reached yet, as lockedWpIds (with gate decisions
+ * enforced, gates lock through gateLockedSql instead).
+ */
+export const unreachedSql = (w: string): string =>
+  `(${w}.id IN (SELECT ul.workpackage_id FROM milestone_link ul JOIN milestone um ON um.id = ul.milestone_id
+     WHERE ul.role = 'unlocks' AND ${LIVE("um")} AND um.reached_at IS NULL${gatesEnforced() ? " AND um.gate = 0" : ""}))`;
+
 /** A row of /api/workpackages/mine: what the My work page needs to act on it without a second read. */
 export type MineWp = PortfolioWp & {
   waiting_reason: string | null;
@@ -424,7 +432,7 @@ export async function mineWorkpackages(
         w.parent_id,
         w.waiting_reason,
         w.version,
-        ${gateLockedSql("w")} AS locked
+        (${gateLockedSql("w")} OR ${unreachedSql("w")}) AS locked
       FROM workpackage w
       JOIN project p ON p.id = w.project_id
       WHERE ${LIVE("w")}

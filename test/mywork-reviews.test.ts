@@ -204,6 +204,21 @@ describe("GET /api/workpackages/mine rows", () => {
       expect(w).not.toHaveProperty("review_check_md");
     }
   });
+
+  it("are locked behind a milestone not reached yet, started work too, and free once it is reached", async () => {
+    const p = await project();
+    await add(p.id, "need", { owner: OTHER });
+    await add(p.id, "next", { owner: OWNER });
+    await add(p.id, "started", { owner: OWNER, status: "doing" });
+    await add(p.id, "free", { owner: OWNER });
+    await upsertMilestone(db, p.id, { title: "Plain", requires: [`${p.id}-need`], unlocks: [`${p.id}-next`, `${p.id}-started`] }, SYS);
+    const locks = async () =>
+      Object.fromEntries(((await api(`/api/workpackages/mine?project_id=${p.id}`, OWNER)).body as any[]).map((w) => [w.title, w.locked]));
+
+    expect(await locks()).toEqual({ next: true, started: true, free: false });
+    await add(p.id, "need", { status: "done" });
+    expect(await locks()).toEqual({ next: false, started: false, free: false });
+  });
 });
 
 describe("ready to close and reviews", () => {

@@ -3280,6 +3280,24 @@ a.mw-link {
 .review-note-body > :last-child {
   margin-bottom: 0;
 }
+/* every block in whole lines of 1.5em, so the folded height (four lines) never cuts a line */
+.review-note-body :is(p, ul, ol, blockquote, pre, table, hr, h1, h2, h3, h4, h5, h6) {
+  margin-block: 0 1.5em;
+}
+.review-note-body li > :is(p, ul, ol) {
+  margin-block: 0;
+}
+.review-note-body :is(h1, h2, h3, h4, h5, h6, pre) {
+  font-size: inherit;
+  line-height: inherit;
+}
+.review-note-body :is(pre, blockquote, th, td) {
+  padding-block: 0;
+}
+/* inline code in its own font must not make its line taller */
+.review-note-body code {
+  line-height: 1;
+}
 .review-note-body.folded {
   max-height: 6em;
   overflow: hidden;

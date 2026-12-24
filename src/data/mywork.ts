@@ -4,8 +4,8 @@ import { ACTOR as HOOK_ACTOR } from "../api/hooks";
 import { canDo } from "../auth/permissions";
 // @ts-expect-error plain browser module without types: the dashboard's natural code order
 import { compareCode } from "../../public/js/order.js";
-import { gateLockedSql, gatesEnforced } from "./gates";
-import { mineOwnership } from "./portfolio";
+import { gateLockedSql } from "./gates";
+import { mineOwnership, unreachedSql } from "./portfolio";
 import { computeWpProgress } from "./progress";
 import { ForbiddenError, LIVE } from "./util";
 
@@ -104,9 +104,6 @@ export async function readyToClose(
     projectFilter = " AND w.project_id = ?";
     params.push(opts.project_id);
   }
-  // as lockedWpIds: with gate decisions enforced, gates lock through gateLockedSql instead
-  const notAGate = gatesEnforced() ? " AND um.gate = 0" : "";
-
   const { results } = await db
     .prepare(
       `WITH mine(id, project_id) AS (
@@ -118,8 +115,7 @@ export async function readyToClose(
        SELECT w.*, p.title AS project_title,
          (w.id IN (SELECT id FROM mine)) AS mine,
          (${gateLockedSql("w")}) AS gate_locked,
-         (w.id IN (SELECT ul.workpackage_id FROM milestone_link ul JOIN milestone um ON um.id = ul.milestone_id
-            WHERE ul.role = 'unlocks' AND ${LIVE("um")} AND um.reached_at IS NULL${notAGate})) AS unreached
+         ${unreachedSql("w")} AS unreached
        FROM workpackage w JOIN project p ON p.id = w.project_id
        WHERE ${LIVE("w")} AND ${LIVE("p")} AND w.project_id IN (SELECT project_id FROM mine)`,
     )

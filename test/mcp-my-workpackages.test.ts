@@ -142,6 +142,15 @@ describe("MCP list_my_workpackages", () => {
     expect(locked).toStrictEqual({ below: true, free: false });
   });
 
+  it("reports the gate lock only: a milestone not reached yet that is no gate does not set it", async () => {
+    const p = await project("Mine behind a milestone");
+    const need = await wp(p, "needed first");
+    const next = await wp(p, "comes after");
+    await data("upsert_milestone", { project_id: p, title: "Ready", requires: [need], unlocks: [next] });
+    const locked = Object.fromEntries((await mine(p)).map((w) => [w.title, w.locked]));
+    expect(locked).toStrictEqual({ "needed first": false, "comes after": false });
+  });
+
   it("refuses an unknown project and a login without a person", async () => {
     const r = await call("list_my_workpackages", { project_id: "no-such" });
     expect(r.isError).toBe(true);
