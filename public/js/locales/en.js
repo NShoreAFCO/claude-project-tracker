@@ -380,6 +380,7 @@ export default {
   },
   errCode: {
     REVIEW_NOTE_MISSING: "A review needs a note: say what the reviewer has to check.",
+    WP_NOT_OPEN: "This work package is done or dropped. Reopen it before giving it a new date.",
     PROJECT_CLOSED: "The project is closed: work packages cannot be added or reopened. Reopen the project first.",
     PARENT_DELETED: "Restore the parent item first; it is still in the trash.",
     SLUG_TAKEN: "Another document already uses this name. Delete or rename it first.",
@@ -903,4 +904,34 @@ export default {
     rows: "List",
   },
   // /list mode
+  // new date dialog
+  resched: {
+    title: "New date: {name}",
+    date: "New end date",
+    loading: "Working out what moves…",
+    moves: "What moves",
+    notMoved: "Not moved",
+    notes: "Please check",
+    span: "{from} → {to}",
+    reason: {
+      done: "already done",
+      dropped: "dropped",
+      locked: "locked by a gate",
+      undated: "start or end date missing",
+      cycle: "part of or behind a circular dependency",
+    },
+    noteParent: "{label} ends {date}, before {item} ({end}).",
+    noteMilestone: "Milestone {label} is due {date}, before {item} ends ({end}).",
+    noteGate: "Gate {label} is due {date}, before {item} ends ({end}).",
+    save: "Save",
+    onlyThis: "Only this one",
+    moveToo: "Move these too ({n})",
+    changed: "Something changed in the meantime. The preview was reloaded; please check it again.",
+    waitingLink: "I’m waiting for someone",
+    dateLink: "Set a new date instead",
+    reasonLabel: "Waiting for",
+    checkBack: "Check back on",
+    checkBackPast: "The check-back date must be today or later.",
+  },
+  // /new date dialog
 };

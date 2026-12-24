@@ -3359,6 +3359,14 @@ a.mw-link {
 }
 /* /my work shell */
 
+/* new date dialog */
+.resched-list {
+  margin: 0 0 0.75rem;
+  padding-left: 1.2em;
+  overflow-wrap: anywhere;
+}
+/* /new date dialog */
+
 /* ---- per-row Log progress button: sits under the read-only slider, right-aligned, wraps inside the progress cell */
 .row-progress {
   display: flex;

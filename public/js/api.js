@@ -74,6 +74,7 @@ export const api = {
   deleteMilestone: (id) => request("DELETE", `/api/milestones/${encodeURIComponent(id)}`),
   recordDecision: (milestone_id, body) => request("POST", `/api/milestones/${encodeURIComponent(milestone_id)}/decisions`, body),
   gateOverride: (wp_id, reason) => request("POST", `/api/workpackages/${encodeURIComponent(wp_id)}/gate-override`, { reason }),
+  rescheduleWp: (wp_id, body) => request("POST", `/api/workpackages/${encodeURIComponent(wp_id)}/reschedule`, body),
   sendBack: (wp_id, comment, expected_version) => request("POST", `/api/workpackages/${encodeURIComponent(wp_id)}/send-back`, { comment, expected_version }),
   createBaseline: (project_id, label) => request("POST", `/api/projects/${encodeURIComponent(project_id)}/baselines`, { label }),
 

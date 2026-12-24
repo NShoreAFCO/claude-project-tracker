@@ -120,6 +120,7 @@ export const REST_ACTIONS: Readonly<Record<string, Action>> = {
   "DELETE /api/workpackages/:id": "write",
   "POST /api/workpackages/:id/gate-override": "write",
   "POST /api/workpackages/:id/send-back": "write",
+  "POST /api/workpackages/:id/reschedule": "write",
   // milestones and gates
   "GET /api/milestones": "read",
   "POST /api/milestones": "write",
