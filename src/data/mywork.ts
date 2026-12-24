@@ -172,8 +172,10 @@ type ReviewRow = Omit<ReviewWp, "can_complete" | "in_review_since"> & { in_revie
 
 /**
  * Work packages in review that the caller has to check: live, in a live project that is not closed, and the caller is
- * the reviewer. Without a reviewer (none stored, or that person is in the trash) the project's owner and decision
- * maker get it. Only for callers with a person who may write, so `review_command` never reaches a viewer.
+ * the reviewer. Without a reviewer who can act (none stored, in the trash, or without write access: a viewer, no
+ * access role or no login email) the project's owner and decision maker get it; the stored reviewer stays. A person
+ * without a role gets one on signing in, before this query runs. Only for callers with a person who may write, so
+ * `review_command` never reaches a viewer.
  * Longest in review first (by the last change where the event log has no entry), at most 100. One query.
  */
 export async function reviewsForMe(db: D1Database, by: Caller, opts: { project_id?: string } = {}): Promise<ReviewWp[]> {
@@ -196,6 +198,7 @@ export async function reviewsForMe(db: D1Database, by: Caller, opts: { project_i
               ORDER BY e.id DESC LIMIT 1) AS in_review_since
          FROM workpackage w JOIN project p ON p.id = w.project_id
          LEFT JOIN person r ON r.id = w.reviewer_person_id AND ${LIVE("r")}
+           AND r.email IS NOT NULL AND r.access_role IN ('editor', 'decider', 'admin') -- the roles that may "write"
          WHERE ${LIVE("w")} AND ${LIVE("p")} AND p.status NOT IN ('done', 'abandoned') AND w.status = 'review'
            AND (r.id = ? OR (r.id IS NULL AND (p.owner_person_id = ? OR p.decision_maker_person_id = ?)))${projectFilter}
        )

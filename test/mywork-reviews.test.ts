@@ -5,7 +5,7 @@ import { call, installTestKeys, serviceJwt, testCaller, userJwt } from "./helper
 import { deleteEntity } from "../src/data/entities";
 import { upsertMilestone } from "../src/data/milestones";
 import { readyToClose, reviewsForMe } from "../src/data/mywork";
-import { ensureUserPerson } from "../src/data/persons";
+import { ensureUserPerson, upsertPerson } from "../src/data/persons";
 import { createProject } from "../src/data/projects";
 import { upsertWorkpackage } from "../src/data/workpackages";
 import type { Role } from "../src/types";
@@ -95,6 +95,42 @@ describe("GET /api/workpackages/reviews", () => {
 
     for (const email of [OWNER, DM]) expect((await list(p.id, email)).sort(), email).toEqual(["gone", "none"]);
     for (const email of [OTHER, REVIEWER]) expect(await list(p.id, email), email).toEqual([]);
+  });
+
+  it("gives an item whose reviewer cannot write to the project's owner and decision maker", async () => {
+    const p = await project();
+    const contact = await upsertPerson(db, { name: `Check contact ${++n}` }, SYS);
+    const noLogin = await upsertPerson(db, { name: `Check no email ${++n}`, access_role: "editor" }, SYS);
+    await inReview(p.id, "viewer", { reviewer: VIEWER });
+    await inReview(p.id, "contact", { reviewer: contact.id });
+    await inReview(p.id, "noemail", { reviewer: noLogin.id });
+
+    for (const email of [OWNER, DM]) expect((await list(p.id, email)).sort(), email).toEqual(["contact", "noemail", "viewer"]);
+    for (const email of [VIEWER, OTHER]) expect(await list(p.id, email), email).toEqual([]);
+    const stored = await db.prepare("SELECT reviewer_person_id AS id FROM workpackage WHERE id = ?").bind(`${p.id}-viewer`).first();
+    expect(stored).toEqual({ id: ids[VIEWER] });
+  });
+
+  it("keeps an item with its reviewer once that contact signs in and gets a role", async () => {
+    const p = await project();
+    const email = "check-later@example.com";
+    const contact = await upsertPerson(db, { name: "Check later", email }, SYS);
+    await inReview(p.id, "a", { reviewer: contact.id });
+    expect(await list(p.id, OWNER)).toEqual(["a"]);
+
+    const res = await call(`/api/workpackages/reviews?project_id=${p.id}`, {
+      jwt: await userJwt(email),
+      envOverride: { ALLOWED_EMAILS: `${EMAILS},${email}` },
+    });
+    expect(((await res.json()) as any[]).map((w) => w.title)).toEqual(["a"]);
+    expect(await list(p.id, OWNER)).toEqual([]);
+  });
+
+  it("keeps an item of an editor reviewer from the project's owner and decision maker", async () => {
+    const p = await project();
+    await inReview(p.id, "a", { reviewer: OTHER });
+    for (const email of [OWNER, DM]) expect(await list(p.id, email), email).toEqual([]);
+    expect(await list(p.id, OTHER)).toEqual(["a"]);
   });
 
   it("gives viewers and callers without a person nothing, even when the viewer is the reviewer", async () => {

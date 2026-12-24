@@ -442,8 +442,9 @@ describe("owner and sponsor by initials", () => {
     expect(risk.owner).toEqual({ text: "QX" });
     const edited = await upsertRisk(db, p.id, { id: risk.id, type: "risk", title: "R", owner: "QX", probability: 3, impact: 2 }, testCaller());
     expect(edited.owner).toEqual({ text: "QX" });
-    const decided = await updateProject(db, p.id, { decision_maker: "QX", title: "Initials still excluded" }, testCaller());
-    expect(decided.decision_maker).toEqual({ text: "QX" });
+    // another spelling than the stored one, so it is resolved again
+    const decided = await updateProject(db, p.id, { decision_maker: "qx", title: "Initials still excluded" }, testCaller());
+    expect(decided.decision_maker).toEqual({ text: "qx" });
     expect(brief(decided.warnings)).toEqual([]);
   });
 
