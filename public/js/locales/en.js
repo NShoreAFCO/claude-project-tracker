@@ -621,7 +621,7 @@ export default {
   riskChipTip: "{open} open entries, highest score {max}, {noAction} scored 15+ without an action",
   chipStale: "No progress",
   staleHint: "No progress for longer than the stale limit.",
-  basisLabel: { derived: "Progress from work packages", manual: "Manual" },
+  basisLabel: { manual: "Manual" },
   basisDerived: "{done} of {total} work packages done, weighted {pct}",
   basisManual: "set by hand: {reason}",
   progressCount: "{done} of {total} done · {pct}",

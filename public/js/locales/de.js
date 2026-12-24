@@ -634,7 +634,7 @@ export default {
   riskChipTip: "{open} offene Einträge, höchster Wert {max}, {noAction} mit Wert 15+ ohne Maßnahme",
   chipStale: "Kein Fortschritt",
   staleHint: "Seit länger als dem Grenzwert kein Fortschritt.",
-  basisLabel: { derived: "Fortschritt aus Arbeitspaketen", manual: "Manuell" },
+  basisLabel: { manual: "Manuell" },
   basisDerived: "{done} von {total} Arbeitspaketen erledigt, gewichtet {pct}",
   basisManual: "von Hand gesetzt: {reason}",
   progressCount: "{done} von {total} erledigt · {pct}",

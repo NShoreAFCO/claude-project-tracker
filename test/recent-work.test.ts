@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { testCaller } from "./helpers";
 import { createProject, listProjects } from "../src/data/projects";
+import { sendBackWorkpackage, upsertWorkpackage } from "../src/data/workpackages";
 import { mcpApiHandler } from "../src/mcp/server";
 import type { Env } from "../src/types";
 
@@ -51,6 +52,16 @@ describe("last_work", () => {
     await event(id, "mcp:Claude", newest);
     await event(id, "mcp:Claude", ago(3));
     expect(await lastWork(id)).toBe(newest);
+  });
+
+  it("counts a send-back from review", async () => {
+    const id = await project();
+    const w = await upsertWorkpackage(db, id, { title: "Item", status: "review", review_check_md: "Compare the page." }, SYS);
+    await db.prepare("DELETE FROM event WHERE project_id = ?").bind(id).run();
+    expect(await lastWork(id)).toBeNull();
+    await sendBackWorkpackage(db, w.id, "The total is wrong.", testCaller({ actor: "user:user@example.com" }));
+    const sent = await db.prepare("SELECT ts FROM event WHERE project_id = ? AND action = 'send_back'").bind(id).first<{ ts: string }>();
+    expect(await lastWork(id)).toBe(sent!.ts);
   });
 
   it("keeps projects apart", async () => {
