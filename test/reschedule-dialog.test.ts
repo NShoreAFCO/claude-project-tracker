@@ -5,6 +5,11 @@ import { FEl, dispatch, installFakeDom, type FDoc } from "./fake-dom";
 import { api, ApiError } from "../public/js/api.js";
 // @ts-expect-error plain browser module without types
 import { rescheduleDialog } from "../public/js/reschedule-dialog.js";
+// @ts-expect-error plain browser module without types
+import { t } from "../public/js/i18n.js";
+
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("../public/js/dom.js", async (original) => ({ ...(await original<Record<string, unknown>>()), toast }));
 
 let doc: FDoc;
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -20,6 +25,7 @@ const plan = (n: number, extra: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  toast.mockReset();
   doc = installFakeDom();
   const proto = FEl.prototype as any;
   proto.showModal = function () {};
@@ -143,5 +149,112 @@ describe("new date dialog", () => {
     await click(button("Save"));
     expect(update).toHaveBeenCalledWith("w1", { project_id: "p", status: "waiting", waiting_reason: "the supplier", waiting_until: "2099-01-01" }, 3);
     expect(await done).toEqual({ saved: true });
+  });
+});
+
+const fillWaiting = async () => {
+  await click(button("I’m waiting for someone"));
+  input("text")[0].value = "the supplier";
+  input("date")[1].value = "2099-01-01";
+  await click(button("Save"));
+};
+
+describe("new date dialog: message after saving", () => {
+  it("says Saved once after a new date", async () => {
+    vi.spyOn(api, "rescheduleWp").mockResolvedValue(plan(1));
+    rescheduleDialog("p", WP);
+    await setDate("2030-03-10");
+    expect(toast).not.toHaveBeenCalled();
+    await click(button("Save"));
+    expect(toast.mock.calls).toEqual([[t("saved")]]);
+  });
+
+  it("says nothing on cancel", async () => {
+    vi.spyOn(api, "rescheduleWp").mockResolvedValue(plan(1));
+    const done = rescheduleDialog("p", WP);
+    await setDate("2030-03-10");
+    await click(button("Cancel"));
+    expect(await done).toBeNull();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("says Saved once after waiting", async () => {
+    vi.spyOn(api, "updateWp").mockResolvedValue({});
+    const done = rescheduleDialog("p", WP);
+    await fillWaiting();
+    expect(await done).toEqual({ saved: true });
+    expect(toast.mock.calls).toEqual([[t("saved")]]);
+  });
+
+  it("says nothing when the current version was loaded instead", async () => {
+    vi.spyOn(api, "updateWp").mockRejectedValue(
+      new ApiError(409, { error: "version conflict", current: { id: "w1", title: "Build", version: 4 } }),
+    );
+    const done = rescheduleDialog("p", WP);
+    await fillWaiting();
+    const conflict = doc.querySelectorAll("dialog").at(-1)!;
+    await click(conflict.querySelectorAll("button").find((b) => b.textContent === t("conflictReload"))!);
+    expect(await done).toEqual({ reload: true });
+    expect(toast).not.toHaveBeenCalled();
+  });
+});
+
+describe("new date dialog: focus after a save that did not go through", () => {
+  // as in a browser: the pressed button is disabled during the write and loses the focus
+  const refuse = (during: () => void = () => {}) =>
+    vi.spyOn(api, "rescheduleWp").mockImplementation(async (_id: string, body: any) => {
+      if (body.dry_run) return plan(2);
+      doc.activeElement = doc.body;
+      during();
+      throw new Error("nope");
+    });
+  const openAndSaveOnlyThis = async () => {
+    rescheduleDialog("p", WP);
+    await setDate("2030-03-10");
+    await click(button("Only this one"));
+    await tick();
+  };
+
+  it("goes back to the pressed button", async () => {
+    refuse();
+    await openAndSaveOnlyThis();
+    expect(doc.activeElement).toBe(button("Only this one"));
+  });
+
+  it("goes to the date field when the button cannot be used", async () => {
+    let previews = 0;
+    vi.spyOn(api, "rescheduleWp").mockImplementation(async (_id: string, body: any) => {
+      if (body.dry_run && !previews++) return plan(2);
+      if (body.dry_run) throw new Error("gone");
+      doc.activeElement = doc.body;
+      throw Object.assign(new Error("version conflict"), { isConflict: true });
+    });
+    await openAndSaveOnlyThis();
+    expect(doc.activeElement).toBe(input("date")[0]);
+  });
+
+  it("leaves a focus the person has set in the dialog", async () => {
+    refuse(() => button("Cancel").focus());
+    await openAndSaveOnlyThis();
+    expect(doc.activeElement).toBe(button("Cancel"));
+  });
+
+  it("leaves the focus alone once the dialog has closed", async () => {
+    refuse(() => {
+      dispatch(doc, button("Cancel"), "click");
+      doc.activeElement = doc.body;
+    });
+    await openAndSaveOnlyThis();
+    expect(doc.activeElement).toBe(doc.body);
+  });
+
+  it("goes back to Save after a failed waiting save", async () => {
+    vi.spyOn(api, "updateWp").mockImplementation(async () => {
+      doc.activeElement = doc.body;
+      throw new Error("nope");
+    });
+    rescheduleDialog("p", WP);
+    await fillWaiting();
+    expect(doc.activeElement).toBe(button("Save"));
   });
 });

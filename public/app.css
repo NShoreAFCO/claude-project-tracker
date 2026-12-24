@@ -3302,6 +3302,10 @@ a.mw-link {
   max-height: 6em;
   overflow: hidden;
 }
+/* folded: no blank lines between blocks, so all four lines carry text */
+.review-note-body.folded * {
+  margin-block: 0;
+}
 .review-note-toggle[hidden] {
   display: none;
 }
