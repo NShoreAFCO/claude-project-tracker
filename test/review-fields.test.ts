@@ -127,8 +127,15 @@ describe.each(PATHS)("input checks: %s", (_name, write) => {
     await expect(write(p.id, { id: w.id, review_command: "x".repeat(501) })).rejects.toMatchObject({ status: 400 });
     // line feed, carriage return, tab, NUL, escape, DEL, NEL, line and paragraph separator, bidi controls, zero width space
     const hidden = [0x0a, 0x0d, 0x09, 0x00, 0x1b, 0x7f, 0x85, 0x2028, 0x2029, 0x061c, 0x200e, 0x200f, 0x202a, 0x202e, 0x2066, 0x2069, 0x200b];
+    // fillers, combining grapheme joiner, Khmer inherent vowel, Mongolian and other variation selectors, blank Braille pattern
+    hidden.push(0x3164, 0x115f, 0x1160, 0xffa0, 0x034f, 0x17b4, 0x180b, 0xfe0f, 0xe0100, 0x2800);
+    // spaces: no-break, Ogham, em, narrow no-break, mathematical, ideographic
+    hidden.push(0xa0, 0x1680, 0x2003, 0x202f, 0x205f, 0x3000);
     for (const c of hidden)
-      await expect(write(p.id, { id: w.id, review_command: `echo a${String.fromCharCode(c)}rm b` }), c.toString(16)).rejects.toMatchObject({ status: 400 });
+      await expect(write(p.id, { id: w.id, review_command: `echo a${String.fromCodePoint(c)}rm b` }), c.toString(16)).rejects.toMatchObject({
+        status: 400,
+        message: expect.stringContaining("one line without control characters, invisible characters or spaces other than the plain space"),
+      });
     await expect(write(p.id, { id: w.id, review_command: ["ls"] })).rejects.toMatchObject({ status: 400 });
     expect((await row(w.id)).review_command).toHaveLength(500);
     expect((await write(p.id, { id: w.id, review_command: "" })).review_command).toBeNull();

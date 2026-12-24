@@ -114,9 +114,10 @@ const REVIEW_COMMAND_MAX = 500;
 const SEND_BACK_COMMENT_MAX = 2000;
 /**
  * Refused in review_command, so that what is shown is what is pasted: control characters (line breaks and tabs too),
- * line and paragraph separators, and invisible format characters (bidirectional controls, zero-width characters).
+ * line and paragraph separators, invisible characters (bidirectional controls, zero-width characters, fillers, variation
+ * selectors, the blank Braille pattern) and every space but the plain one, which a shell takes as part of a word.
  */
-const HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}/u;
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,11}$/;
 
 /** Calendar day, validated: YYYY-MM-DD naming a real date. */
@@ -398,7 +399,7 @@ function normalise(input: Record<string, unknown>): Partial<Record<WpField, unkn
         if (typeof v === "string" && v.length > REVIEW_COMMAND_MAX)
           throw new ValidationError(`review_command must be at most ${REVIEW_COMMAND_MAX} characters`);
         if (typeof v === "string" && HIDDEN_CHARS.test(v))
-          throw new ValidationError("review_command must be one line without control or invisible characters");
+          throw new ValidationError("review_command must be one line without control characters, invisible characters or spaces other than the plain space");
         break;
       case "waiting_until":
         if (v === "") v = null;
