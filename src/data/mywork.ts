@@ -1,4 +1,4 @@
-// "My work" feeds: recent changes on what is mine, and finished work I may close (read only).
+// "My work" feeds: recent changes on what is mine, finished work I may close, and reviews waiting for me (read only).
 import type { Caller, EventOut, WorkpackageRow } from "../types";
 import { ACTOR as HOOK_ACTOR } from "../api/hooks";
 import { canDo } from "../auth/permissions";
@@ -76,6 +76,7 @@ export type ReadyWp = {
   effective_progress: number;
   verification: string;
   end_date: string | null;
+  waiting_until: string | null;
   version: number;
 };
 
@@ -84,8 +85,8 @@ type ReadyRow = WorkpackageRow & { project_title: string; mine: number; gate_loc
 const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * Work packages that are finished but not closed and that the caller may close now: live, not done or dropped, in a
- * live project that is not closed, effective progress 100 (as the project tree shows it), not locked (closed gate, or
+ * Work packages that are finished but not closed and that the caller may close now: live, not done, dropped or in
+ * review (those are listed by reviewsForMe), in a live project that is not closed, effective progress 100 (as the project tree shows it), not locked (closed gate, or
  * a milestone not reached yet that unlocks it). Mine as in mineWorkpackages, plus sign_off ones of projects where I
  * am the decision maker. sign_off needs "verify_sign_off", the rest "write". At most 100. One query: it reads all
  * live work packages of the projects concerned, because a parent counts by its children.
@@ -111,7 +112,7 @@ export async function readyToClose(
       `WITH mine(id, project_id) AS (
          SELECT w.id, w.project_id FROM workpackage w JOIN project p ON p.id = w.project_id
          WHERE ${LIVE("w")} AND ${LIVE("p")} AND p.status NOT IN ('done', 'abandoned')
-           AND w.status NOT IN ('done', 'dropped')
+           AND w.status NOT IN ('done', 'dropped', 'review')
            AND (${own.sql} OR (w.verification = 'sign_off' AND p.decision_maker_person_id = ?))${projectFilter}
        )
        SELECT w.*, p.title AS project_title,
@@ -143,6 +144,81 @@ export async function readyToClose(
       effective_progress: effective.get(w.id)!,
       verification: w.verification ?? "none",
       end_date: w.end_date,
+      waiting_until: w.waiting_until ?? null,
       version: w.version,
     }));
+}
+
+// ---- waiting for my check
+
+export type ReviewWp = {
+  id: string;
+  project_id: string;
+  project_title: string;
+  code: string | null;
+  title: string;
+  status: string;
+  end_date: string | null;
+  verification: string;
+  version: number;
+  review_check_md: string | null;
+  review_command: string | null;
+  can_complete: boolean;
+  /** Time of the last change of the status to review, when the event log has it. */
+  in_review_since?: string;
+};
+
+type ReviewRow = Omit<ReviewWp, "can_complete" | "in_review_since"> & { in_review_since: string | null };
+
+/**
+ * Work packages in review that the caller has to check: live, in a live project that is not closed, and the caller is
+ * the reviewer. Without a reviewer (none stored, or that person is in the trash) the project's owner and decision
+ * maker get it. Only for callers with a person who may write, so `review_command` never reaches a viewer.
+ * Longest in review first (by the last change where the event log has no entry), at most 100. One query.
+ */
+export async function reviewsForMe(db: D1Database, by: Caller, opts: { project_id?: string } = {}): Promise<ReviewWp[]> {
+  if (!by.personId || !canDo(by, "write")) return [];
+  const params: string[] = [by.personId, by.personId, by.personId];
+  let projectFilter = "";
+  if (opts.project_id !== undefined) {
+    projectFilter = " AND w.project_id = ?";
+    params.push(opts.project_id);
+  }
+
+  const { results } = await db
+    .prepare(
+      `SELECT * FROM (
+         SELECT w.id, w.project_id, p.title AS project_title, w.code, w.title, w.status, w.end_date, w.verification,
+           w.version, w.review_check_md, w.review_command, w.updated_at,
+           (SELECT e.ts FROM event e
+              WHERE e.project_id = w.project_id AND e.entity = 'workpackage' AND e.entity_id = w.id
+                AND json_extract(e.diff_json, '$.status[1]') = 'review'
+              ORDER BY e.id DESC LIMIT 1) AS in_review_since
+         FROM workpackage w JOIN project p ON p.id = w.project_id
+         LEFT JOIN person r ON r.id = w.reviewer_person_id AND ${LIVE("r")}
+         WHERE ${LIVE("w")} AND ${LIVE("p")} AND p.status NOT IN ('done', 'abandoned') AND w.status = 'review'
+           AND (r.id = ? OR (r.id IS NULL AND (p.owner_person_id = ? OR p.decision_maker_person_id = ?)))${projectFilter}
+       )
+       ORDER BY COALESCE(in_review_since, updated_at), id
+       LIMIT 100`,
+    )
+    .bind(...params)
+    .all<ReviewRow>();
+
+  const signOff = canDo(by, "verify_sign_off");
+  return results.map((w) => ({
+    id: w.id,
+    project_id: w.project_id,
+    project_title: w.project_title,
+    code: w.code ?? null,
+    title: w.title,
+    status: w.status,
+    end_date: w.end_date,
+    verification: w.verification ?? "none",
+    version: w.version,
+    review_check_md: w.review_check_md,
+    review_command: w.review_command,
+    can_complete: w.verification !== "sign_off" || signOff,
+    ...(w.in_review_since ? { in_review_since: w.in_review_since } : {}),
+  }));
 }

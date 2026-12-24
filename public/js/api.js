@@ -96,6 +96,7 @@ export const api = {
   // /my work
   // ready to close
   readyWps: (params = {}) => request("GET", `/api/workpackages/ready${q(params)}`),
+  reviewWps: (params = {}) => request("GET", `/api/workpackages/reviews${q(params)}`),
   // /ready to close
   /** Raw report fetch (pdf: a Blob; md/html: text). Throws ApiError, e.g. 503 pdf_unavailable. */
   report: async (id, format) => {

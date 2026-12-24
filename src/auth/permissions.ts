@@ -109,6 +109,8 @@ export const REST_ACTIONS: Readonly<Record<string, Action>> = {
   "GET /api/me/recent": "read",
   // ready to close (what the caller may close is checked in the data layer)
   "GET /api/workpackages/ready": "read",
+  // waiting for my check (viewers get an empty list in the data layer)
+  "GET /api/workpackages/reviews": "read",
   "GET /api/persons/me/dashboard": "read",
   "PUT /api/persons/me/dashboard": "read",
   // work packages (completing or verifying a sign_off WP also needs "verify_sign_off", checked in the data layer)

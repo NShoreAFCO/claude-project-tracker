@@ -344,6 +344,15 @@ export function mineOwnership(personId: string, assignedOnly?: boolean): { sql: 
   };
 }
 
+/** A row of /api/workpackages/mine: what the My work page needs to act on it without a second read. */
+export type MineWp = PortfolioWp & {
+  waiting_reason: string | null;
+  locked: boolean;
+  version: number;
+  /** No owner of its own: mine because I own the project. */
+  via_project: boolean;
+};
+
 export async function mineWorkpackages(
   db: D1Database,
   personId: string | null,
@@ -353,7 +362,7 @@ export async function mineWorkpackages(
     human_only?: boolean;
     project_id?: string;
   },
-): Promise<PortfolioWp[]> {
+): Promise<MineWp[]> {
   if (personId === null) {
     return [];
   }
@@ -412,7 +421,10 @@ export async function mineWorkpackages(
         p.owner_text AS project_owner_text,
         w.human,
         w.category,
-        w.parent_id
+        w.parent_id,
+        w.waiting_reason,
+        w.version,
+        ${gateLockedSql("w")} AS locked
       FROM workpackage w
       JOIN project p ON p.id = w.project_id
       WHERE ${LIVE("w")}
@@ -424,9 +436,20 @@ export async function mineWorkpackages(
     `,
     )
     .bind(...params)
-    .all<PortfolioWpRow>();
+    .all<PortfolioWpRow & { waiting_reason: string | null; version: number; locked: number }>();
 
-  return toPortfolioWps(db, opts.human_only ? await onlyHuman(db, result.results) : result.results);
+  const extra = new Map(result.results.map((r) => [r.id, r]));
+  const wps = await toPortfolioWps(db, opts.human_only ? await onlyHuman(db, result.results) : result.results);
+  return wps.map((w) => {
+    const r = extra.get(w.id)!;
+    return {
+      ...w,
+      waiting_reason: r.waiting_reason,
+      locked: r.locked === 1,
+      version: r.version,
+      via_project: !r.owner_person_id && !r.owner_text?.trim(),
+    };
+  });
 }
 
 export type MyWorkpackage = {
