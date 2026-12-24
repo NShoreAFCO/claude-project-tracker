@@ -13,6 +13,11 @@ const api = vi.hoisted(() => ({
   putDashboardPrefs: vi.fn(),
 }));
 vi.mock("../public/js/api.js", () => ({ api }));
+vi.mock("../public/js/access.js", () => ({ can: () => true }));
+const forms = vi.hoisted(() => ({ changed: vi.fn(), markCompleteDialog: vi.fn() }));
+vi.mock("../public/js/forms.js", () => forms);
+const reschedule = vi.hoisted(() => ({ rescheduleDialog: vi.fn() }));
+vi.mock("../public/js/reschedule-dialog.js", () => reschedule);
 // @ts-expect-error plain browser module without types
 import { renderMyWork, legacyWorkHash, viewIdFromHash } from "../public/js/my-work-page.js";
 
@@ -257,5 +262,30 @@ describe("saved views on My work", () => {
     await renderMyWork(main, { projects: [] });
     expect(main.querySelectorAll("section.mw-section")).toHaveLength(7);
     expect(stripButtons().map((b) => b.textContent)).toEqual(["Overview"]);
+  });
+});
+
+describe("redraw after a new date", () => {
+  it("loads again, keeps the project filter and puts the focus on the next row", async () => {
+    const row = (id: string, end: string) => ({ id, project_id: "x", project_title: "X", code: id, title: id, status: "doing", end_date: end, version: 1 });
+    api.myWps.mockResolvedValue([row("one", "2000-01-01"), row("two", "2000-01-02")]);
+    reschedule.rescheduleDialog.mockResolvedValue({ saved: true });
+    const state = { projects: [{ id: "x", title: "X" }] };
+    await renderMyWork(main, state);
+    const project = main.querySelectorAll("select")[1];
+    project.value = "x";
+    dispatch(doc, project, "change");
+    await tick();
+    dispatch(doc, main.querySelector("button.row-new-date")!, "click");
+    await tick();
+    expect(forms.changed).toHaveBeenCalledWith("x");
+
+    api.myWps.mockResolvedValue([row("two", "2000-01-02")]);
+    await renderMyWork(main, state); // what the app does on tracker:changed
+    expect(api.myWps).toHaveBeenLastCalledWith({ assigned_only: "", project_id: "x" });
+    expect(doc.activeElement.getAttribute("href")).toBe("#/p/x?wp=two");
+
+    await renderMyWork(main, state); // a later visit starts without the filter
+    expect(api.myWps).toHaveBeenLastCalledWith({ assigned_only: "" });
   });
 });

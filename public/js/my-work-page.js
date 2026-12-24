@@ -3,7 +3,7 @@
 import { h, clear } from "./dom.js";
 import { t } from "./i18n.js";
 import { api } from "./api.js";
-import { myWorkSections } from "./my-work.js";
+import { myWorkSections, openedSection, restoreRowFocus, rowFocusPending } from "./my-work.js";
 import {
   KINDS,
   normalisePrefs,
@@ -17,6 +17,8 @@ import {
 const SCOPES = ["assigned", "all"];
 
 let renderSeq = 0;
+// the project filter survives the redraw after a row action, not a new visit
+let lastProjectId = "";
 
 // "2": the default changed to "all", so a choice stored under the old key is not read
 const storageKey = (personId) => `tracker.myWork2.${personId ?? "none"}`;
@@ -103,7 +105,8 @@ export async function renderMyWork(main, state) {
 
   const projects = state?.projects ?? [];
   let scope = loadScope(personId);
-  let projectId = "";
+  let projectId = rowFocusPending() ? lastProjectId : "";
+  lastProjectId = projectId;
   let currentViewId = viewIdFromHash(globalThis.location?.hash);
   if (!prefs.views.some((v) => v.id === currentViewId)) currentViewId = "";
   // What "Save current view" stores: the open view's option and project, or the picks in the panel.
@@ -244,11 +247,11 @@ export async function renderMyWork(main, state) {
     );
     projectSelect.value = projectId;
     projectSelect.addEventListener("change", () => {
-      projectId = projectSelect.value;
+      projectId = lastProjectId = projectSelect.value;
       void load(host);
     });
 
-    clear(content, h("div.toolbar", {}, h("h2", {}, t("mw.title")), scopeSelect, projectSelect), host);
+    clear(content, h("div.toolbar", {}, h("h2", { tabindex: "-1" }, t("mw.title")), scopeSelect, projectSelect), host);
     await load(host);
   }
 
@@ -284,7 +287,8 @@ export async function renderMyWork(main, state) {
     }
     if (droppedNow()) return;
     const today = new Date().toISOString().slice(0, 10);
-    clear(host, myWorkSections(data, { today }));
+    clear(host, myWorkSections(data, { today, opened: openedSection() }));
+    restoreRowFocus(host, content.querySelector("h2"));
   }
 
   if (currentView()) {

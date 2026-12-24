@@ -207,7 +207,10 @@ export function dispatch(doc: FDoc, target: FEl | FDoc, type: string, init: Reco
     ...init,
   };
   const run = (el: FEl | FDoc, capture: boolean) => {
-    for (const l of [...(el.listeners.get(type) ?? [])]) if (l.capture === capture) l.fn(e);
+    for (const l of [...(el.listeners.get(type) ?? [])]) {
+      e.currentTarget = el;
+      if (l.capture === capture) l.fn(e);
+    }
   };
   run(doc, true);
   if (stopped) return e;

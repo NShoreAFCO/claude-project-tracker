@@ -3,11 +3,15 @@ import { dispatch, installFakeDom, type FDoc, type FEl } from "./fake-dom";
 
 // @ts-expect-error plain browser module without types
 import { t } from "../public/js/i18n.js";
+const reschedule = vi.hoisted(() => ({ rescheduleDialog: vi.fn() }));
+vi.mock("../public/js/reschedule-dialog.js", () => reschedule);
 // @ts-expect-error plain browser module without types
-import { SECTIONS, myWorkSections, workSections } from "../public/js/my-work.js";
+import { SECTIONS, myWorkSections, restoreRowFocus, rowActionsFor, rowFocusPending, openedSection, workSections } from "../public/js/my-work.js";
 
 const forms = vi.hoisted(() => ({ markCompleteDialog: vi.fn(), changed: vi.fn() }));
 vi.mock("../public/js/forms.js", () => forms);
+const access = vi.hoisted(() => ({ can: vi.fn((_action: string) => true) }));
+vi.mock("../public/js/access.js", () => access);
 
 const today = "2026-03-20";
 
@@ -200,7 +204,7 @@ describe("myWorkSections", () => {
     dispatch(doc, fold, "click");
     expect(fold.getAttribute("aria-expanded")).toBe("true");
     expect(list.hidden).toBe(false);
-    expect(section.querySelector("li.mw-row")!.querySelectorAll("button")).toHaveLength(0);
+    expect(section.querySelector("li.mw-row")!.querySelectorAll("button").map((b) => b.textContent)).toEqual([t("mw.newDate")]);
   });
 
   it("shows note and command of a review, Mark complete only with can_complete", () => {
@@ -271,5 +275,100 @@ describe("myWorkSections", () => {
     const title = root.querySelector("span.mw-title")!;
     expect(title.textContent).toBe("<b>Unsafe</b>");
     expect("innerHTML" in title).toBe(false);
+  });
+});
+
+describe("New date", () => {
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const rows = [
+    wp("a", { status: "waiting", waiting_until: today }),
+    wp("n", { end_date: today }),
+    wp("o", { end_date: "2026-03-19" }),
+    wp("s", { end_date: "2026-01-01" }),
+    wp("l", { status: "blocked" }),
+  ];
+  let doc: FDoc;
+  const draw = (wps: unknown[] = rows, opened: string | null = null) => {
+    const root = myWorkSections({ gates: [], wps, recent: [] }, { today, opened }) as FEl;
+    doc.body.replaceChildren(root);
+    return root;
+  };
+  const rowOf = (root: FEl, id: string) => root.querySelectorAll("li.mw-row").find((li) => li.dataset.wp === id)!;
+  const newDate = (root: FEl, id: string) => rowOf(root, id).querySelector("button.row-new-date")!;
+
+  beforeEach(() => {
+    doc = installFakeDom();
+    access.can.mockReset().mockReturnValue(true);
+    forms.changed.mockReset();
+    reschedule.rescheduleDialog.mockReset().mockResolvedValue({ saved: true });
+    restoreRowFocus(doc.body, null); // nothing left over
+  });
+
+  it("is on the rows of Ask again, Do next (due and overdue) and Needs a new date, not on the others", () => {
+    const root = draw();
+    expect(["a", "n", "o", "s"].map((id) => !!newDate(root, id))).toEqual([true, true, true, true]);
+    expect(newDate(root, "l")).toBeNull();
+    expect(rowActionsFor("later", rows[4])).toEqual([]);
+  });
+
+  it("is not offered to someone who may not write; neither are Send back and Mark complete on a review", () => {
+    access.can.mockReturnValue(false);
+    expect(["ask", "doNext", "stale"].flatMap((section) => rowActionsFor(section, rows[0]))).toEqual([]);
+    expect(rowActionsFor("check", review("r"))).toEqual([]);
+  });
+
+  it("opens the dialog for the row and redraws only after a save", async () => {
+    const root = draw();
+    dispatch(doc, newDate(root, "o"), "click");
+    await settled();
+    expect(reschedule.rescheduleDialog).toHaveBeenCalledWith("project-o", rows[2]);
+    expect(forms.changed).toHaveBeenCalledWith("project-o");
+    expect(rowFocusPending()).toBe(true);
+
+    restoreRowFocus(root, null);
+    forms.changed.mockReset();
+    reschedule.rescheduleDialog.mockResolvedValue(null); // cancelled
+    dispatch(doc, newDate(root, "o"), "click");
+    await settled();
+    expect(forms.changed).not.toHaveBeenCalled();
+    expect(rowFocusPending()).toBe(false);
+  });
+
+  it("focuses the next row of the section when the acted row moved away", () => {
+    let root = draw();
+    dispatch(doc, newDate(root, "o"), "click"); // first of Do next, then n
+    root = draw([rows[0], rows[1], { ...rows[2], end_date: "2026-09-01" }, rows[3], rows[4]]);
+    restoreRowFocus(root, null);
+    expect(doc.activeElement).toBe(rowOf(root, "n").querySelector("a.mw-link"));
+  });
+
+  it("stays on the row that kept its section, follows it when the section is empty, else takes the fallback", () => {
+    let root = draw();
+    dispatch(doc, newDate(root, "o"), "click");
+    root = draw();
+    restoreRowFocus(root, null);
+    expect(doc.activeElement).toBe(rowOf(root, "o").querySelector("a.mw-link"));
+
+    dispatch(doc, newDate(root, "s"), "click"); // alone in Needs a new date
+    root = draw([{ ...rows[3], end_date: "2026-09-01" }]);
+    restoreRowFocus(root, null);
+    expect(doc.activeElement).toBe(rowOf(root, "s").querySelector("a.mw-link"));
+
+    const heading = doc.createElement("h2");
+    dispatch(doc, newDate(draw(), "s"), "click");
+    restoreRowFocus(draw([]), heading);
+    expect(doc.activeElement).toBe(heading);
+  });
+
+  it("keeps the folded section open for the redraw", () => {
+    const two = [rows[3], wp("u", { end_date: "2026-01-02" })];
+    let root = draw(two);
+    dispatch(doc, root.querySelector("button.mw-fold")!, "click");
+    dispatch(doc, newDate(root, "s"), "click");
+    expect(openedSection()).toBe("stale");
+    root = draw([{ ...rows[3], end_date: "2026-09-01" }, two[1]], openedSection());
+    expect(root.querySelector("button.mw-fold")!.getAttribute("aria-expanded")).toBe("true");
+    restoreRowFocus(root, null);
+    expect(doc.activeElement).toBe(rowOf(root, "u").querySelector("a.mw-link"));
   });
 });
