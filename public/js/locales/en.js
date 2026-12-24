@@ -943,4 +943,18 @@ export default {
     checkBackPast: "The check-back date must be today or later.",
   },
   // /new date dialog
+  // status panel
+  projectDetails: "Details",
+  statusPanel: {
+    label: "Project status",
+    now: "Now",
+    waiting: "Waiting on you",
+    next: "Next",
+    finished: "Finished lately",
+    nothingWaiting: "Nothing waiting on you",
+    more: "+{n} more",
+    gate: "Gate: {name}",
+    tag: { check: "check", ask: "ask again" },
+  },
+  // /status panel
 };

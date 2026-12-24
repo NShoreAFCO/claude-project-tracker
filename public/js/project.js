@@ -7,7 +7,8 @@ import { utcDateString } from "./portfolio.js";
 import { api } from "./api.js";
 import { h, clear, openModal, statusChip, progressBar, copyText, toast, toastError, menuButton, personBadge, ageDays } from "./dom.js";
 import { closureDialog } from "./closure.js";
-import { can, gate as roleGate } from "./access.js";
+import { can, gate as roleGate, getMe } from "./access.js";
+import { statusPanel } from "./status-panel.js";
 import { renderMarkdown } from "./markdown.js";
 import { sortTreeByCode } from "./order.js";
 import { catChip } from "./categories.js";
@@ -229,7 +230,8 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
     open: new Set(),
     issuesOnly: false,
     doneOpen: false,
-    blocks: { description: false, scorecard: false, branches: false, tokenCost: false, timeline: true },
+    more: new Set(), // unfolded columns of the status panel
+    blocks: { details: false, description: false, scorecard: false, branches: false, tokenCost: false, timeline: true },
   };
   const tabs = h("div.tabs", { role: "tablist" });
   const m = openModal({
@@ -442,7 +444,8 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
     closeTaskPanel(); // task panel: a render replaces the rows it points at
     const seq = ++renderSeq;
     const p = detail.project;
-    m.heading.replaceChildren(...headingNodes(p, detail.health));
+    // the status panel of the overview shows the health itself
+    m.heading.replaceChildren(...headingNodes(p, current.tab === "overview" ? null : detail.health));
     clear(
       tabs,
       ["overview", "risks", "context"].map((name) =>
@@ -828,18 +831,9 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
 
     const facts = h(
       "div.meta",
-      h("span", `${t("originLabel")}: `, h("b", `${STRINGS.originIcon[p.origin] || ""} ${t(`origin.${p.origin}`)}`)),
       h("span", `${t("start")}: `, h("b", fmtDate(p.start_date))),
       h("span", `${t("target")}: `, h("b", fmtDate(p.target_date)), lateChip(lateness(p.target_date, p.status === "active" ? "open" : "done"))),
-      internal && p.repo_url ? h("span", `${t("repo")}: `, safeLink(p.repo_url)) : null,
-      (p.tags || []).length
-        ? h(
-            "span",
-            (p.tags || []).map((x) => h("span.badge", x)),
-          )
-        : null,
       ctxBadge("project", p.id),
-      d.baseline ? h("span", t("baselineInfo", { label: d.baseline.label, date: fmtDate(d.baseline.created_at.slice(0, 10)) })) : null,
       allIssues.length
         ? h(
             "button.badge.issue",
@@ -858,6 +852,19 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
             `⚠ ${t("scheduleIssues", { n: allIssues.length })}`,
           )
         : null,
+    );
+
+    const details = h(
+      "div.meta",
+      h("span", `${t("originLabel")}: `, h("b", `${STRINGS.originIcon[p.origin] || ""} ${t(`origin.${p.origin}`)}`)),
+      internal && p.repo_url ? h("span", `${t("repo")}: `, safeLink(p.repo_url)) : null,
+      (p.tags || []).length
+        ? h(
+            "span",
+            (p.tags || []).map((x) => h("span.badge", x)),
+          )
+        : null,
+      d.baseline ? h("span", t("baselineInfo", { label: d.baseline.label, date: fmtDate(d.baseline.created_at.slice(0, 10)) })) : null,
     );
 
     // owner, sponsor, decision maker (spec F1): chip + name, or the free text
@@ -1020,7 +1027,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
 
     return h(
       "div",
-      progressBar(d.progress, undefined, { plan: d.progress_plan, basis: p.progress_basis }),
+      statusPanel(d, { me: getMe(), today, onJump: jumpTo, more: fold.more }),
       h(
         "div.meta",
         basisLabel(p.progress_basis),
@@ -1038,9 +1045,9 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
             ),
           )
         : null,
+      cblock("details", t("projectDetails"), null, details, copies),
       objectivesBlock(p),
       closureBlocks,
-      copies,
       block(t("workpackages"), null, filters.el, note, treeBox),
       cblock(
         "description",
