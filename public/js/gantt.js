@@ -26,6 +26,7 @@ const toDay = (ymd) => {
 let selected = "";
 let showSub = false;
 let showDone = false;
+let showDropped = false;
 // collapsed project groups: per page view, cleared when the view is opened afresh
 const collapsed = new Set();
 const COMPLETED = ["done", "abandoned"];
@@ -36,12 +37,13 @@ let showCritical = false;
 /** Query of the current hash route (#/gantt?project=<id>): the project filter lives in the URL. */
 const hashParams = () => new URLSearchParams(location.hash.split("?")[1] || "");
 
-/** Writes project, sub and done back into the hash (defaults omitted). */
+/** Writes project, sub, done and dropped back into the hash (defaults omitted). */
 const writeHash = () => {
   const p = new URLSearchParams();
   if (selected) p.set("project", selected);
   if (showSub) p.set("sub", "1");
   if (showDone) p.set("done", "1");
+  if (showDropped) p.set("dropped", "1");
   const q = p.toString();
   history.replaceState(null, "", q ? `#/gantt?${q}` : "#/gantt");
 };
@@ -56,12 +58,35 @@ const milestoneState = (m, today) => {
 
 const milestoneStateLabel = (state) => (state === "done" ? t("reached") : state === "overdue" ? t("overdue") : t("msOpen"));
 
+const countDropped = (wps) => (wps || []).reduce((n, w) => n + (w.status === "dropped" ? 1 : 0) + countDropped(w.children), 0);
+
+/** The project detail without dropped work packages and everything below them. */
+function withoutDropped(detail) {
+  const hidden = new Set();
+  const hide = (w) => (hidden.add(w.id), (w.children || []).forEach(hide));
+  const prune = (wps) =>
+    wps.flatMap((w) => {
+      if (w.status === "dropped") {
+        hide(w);
+        return [];
+      }
+      return [{ ...w, children: prune(w.children || []) }];
+    });
+  const workpackages = prune(detail.workpackages || []);
+  // a gate that only unlocks hidden items must not be drawn as unlocking a row
+  const milestones = (detail.milestones || []).map((m) =>
+    m.unlocks ? { ...m, unlocks: m.unlocks.filter((u) => !hidden.has(typeof u === "string" ? u : (u?.workpackage_id ?? u?.id))) } : m,
+  );
+  return { ...detail, workpackages, milestones };
+}
+
 export async function renderGantt(main, state, keep = false) {
   const params = hashParams();
   const wanted = params.get("project") || "";
   selected = state.projects.some((p) => p.id === wanted) ? wanted : "";
   showSub = params.get("sub") === "1";
   showDone = params.get("done") === "1";
+  showDropped = params.get("dropped") === "1";
   if (!keep) collapsed.clear();
   const rerender = () => renderGantt(main, state, true);
   const toggleGroup = (id) => {
@@ -120,6 +145,18 @@ export async function renderGantt(main, state, keep = false) {
     },
   });
 
+  const droppedCheck = h("input", {
+    type: "checkbox",
+    checked: showDropped,
+    on: {
+      change: (e) => {
+        showDropped = e.target.checked;
+        writeHash();
+        rerender();
+      },
+    },
+  });
+
   const depsCheck = h("input", {
     type: "checkbox",
     checked: showDeps,
@@ -154,8 +191,10 @@ export async function renderGantt(main, state, keep = false) {
   }
   const opts = { titleOf: (id) => titles.get(id), issueKeys: issueEdgeKeys(issues) };
   const noBaseline = detailsBy.filter(([, d]) => !d.baseline).length;
+  const droppedCount = detailsBy.reduce((n, [, d]) => n + countDropped(d.workpackages), 0);
+  const shownBy = showDropped ? detailsBy : detailsBy.map(([p, d]) => [p, withoutDropped(d)]);
 
-  for (const [p, detail] of detailsBy) {
+  for (const [p, detail] of shownBy) {
     const projectRows = [];
     const roots = sortByCode(detail.workpackages || []);
     const projectMilestones = detail.milestones || [];
@@ -357,6 +396,7 @@ export async function renderGantt(main, state, keep = false) {
       h("div", { style: { "min-width": "220px" } }, picker),
       h("label.check", subCheck, t("levelAll")),
       h("label.check", doneCheck, t("ganttDoneProjects", { n: doneCount })),
+      droppedCount ? h("label.check", droppedCheck, t("ganttDropped", { n: droppedCount })) : null,
       h("label.check", depsCheck, t("dependencies")),
       h("label.check", baselineCheck, t("ganttBaseline")),
       h("label.check", criticalCheck, t("ganttCritical")),
