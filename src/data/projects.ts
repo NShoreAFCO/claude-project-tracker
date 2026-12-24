@@ -13,7 +13,7 @@ import type {
 import { buildWpTree, computeProjectProgress, leafCounts, progressBasis, type ProgressBasis, type WpCounts } from "./progress";
 import { QUALIFIES, listMilestones, lockedWpIds } from "./milestones";
 import { PROJECT_CATEGORIES, checkCategory } from "./categories";
-import { ownerWarning, personOuts, personRefInput, personRefOut, refInitials, type PersonMiss } from "./persons";
+import { isStoredText, ownerWarning, personOuts, personRefInput, personRefOut, refInitials, type PersonMiss } from "./persons";
 import { withPersonOuts } from "./workpackages";
 import { riskCriterion, riskSummaries, type RiskSummary } from "./risks";
 import { ensureSchedule, snapMs, snapWp } from "./schedule";
@@ -242,16 +242,19 @@ type PersonMissed = { field: "owner" | "sponsor"; text: string; miss: PersonMiss
 
 /**
  * Resolve the person-or-text inputs of a project into their column values (only the given ones). Owner and sponsor
- * also match initials; the decision maker never does. `missed` lists the owner and sponsor values that stayed text.
+ * also match initials, unless the value re-sends the text stored in `current`; the decision maker never does.
+ * `missed` lists the owner and sponsor values that newly stayed text.
  */
 async function personCols(
   db: D1Database,
   input: ProjectInput,
+  current: ProjectRow | null,
 ): Promise<{ cols: Partial<Record<PersonCol, string | null>>; missed: PersonMissed[] }> {
   const cols: Partial<Record<PersonCol, string | null>> = {};
   const missed: PersonMissed[] = [];
   for (const r of PERSON_ROLES) {
-    const ref = await personRefInput(db, input[r], r, { initials: r !== "decision_maker" });
+    const stored = current && { person_id: current[`${r}_person_id`], text: current[`${r}_text`] };
+    const ref = await personRefInput(db, input[r], r, { initials: r !== "decision_maker" && !isStoredText(stored, input[r]) });
     if (!ref) continue;
     cols[`${r}_person_id`] = ref.person_id;
     cols[`${r}_text`] = ref.text;
@@ -526,7 +529,7 @@ export async function getProjectDetail(db: D1Database, id: string, by?: Caller) 
  */
 export async function createProject(db: D1Database, input: ProjectInput, by: Caller): Promise<ProjectWriteOut> {
   const fields = normalise(input);
-  const { cols: people, missed } = await personCols(db, input);
+  const { cols: people, missed } = await personCols(db, input, null);
   if (input.owner === undefined && by.personId) {
     people.owner_person_id = by.personId;
     people.owner_text = null;
@@ -632,11 +635,8 @@ export async function updateProject(
   if (typeof expectedVersion === "number" && expectedVersion !== current.version)
     throw new ConflictError("version conflict", await toProjectOut(db, current));
   const fields = normalise(patch);
-  const { cols: people, missed } = await personCols(db, patch);
-  // Re-sending the stored text is not news.
-  const warnings = missed
-    .filter((m) => current[`${m.field}_person_id`] !== null || current[`${m.field}_text`] !== m.text)
-    .map((m) => ownerWarning(m.field, m.text, m.miss));
+  const { cols: people, missed } = await personCols(db, patch, current);
+  const warnings = missed.map((m) => ownerWarning(m.field, m.text, m.miss));
   const next = { ...current, ...fields, ...people } as Record<string, unknown>;
   // Checked where status becomes active, or when an active project's owner changes; other edits of a
   // legacy ownerless active project stay possible.

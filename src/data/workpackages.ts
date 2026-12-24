@@ -5,7 +5,7 @@ import { dependsOnInput, issuesOf, recomputeScheduleStmts, scheduleBatch, storeS
 import { WP_CATEGORIES, checkCategory, checkHuman } from "./categories";
 import { reachStmts } from "./milestones";
 import { gateGuardStmt, gateGuardedBatch, gateLockedError, gatesEnforced, lockingGates, startGuard, startedReopens } from "./gates";
-import { ownerWarning, personOuts, personRefInput, personRefOut, resolvePersonRef } from "./persons";
+import { isStoredText, ownerWarning, personOuts, personRefInput, personRefOut, resolvePersonRef } from "./persons";
 import {
   CLOSED_PROJECT_STATUSES,
   VERIFICATIONS,
@@ -505,7 +505,9 @@ export async function upsertWorkpackage(
   const closed = isClosedProjectStatus(project.status);
   const fields: Partial<Record<(typeof WRITE_COLS)[number], unknown>> = normalise(input);
   if (fields.status === "done" && fields.progress === undefined) fields.progress = 100;
-  const owner = await personRefInput(db, input.owner, "owner", { initials: true });
+  const existing = input.id ? await getWpAny(db, String(input.id)) : null;
+  const storedOwner = existing && { person_id: existing.owner_person_id, text: existing.owner_text };
+  const owner = await personRefInput(db, input.owner, "owner", { initials: !isStoredText(storedOwner, input.owner) });
   if (owner) {
     fields.owner_person_id = owner.person_id;
     fields.owner_text = owner.text;
@@ -516,11 +518,10 @@ export async function upsertWorkpackage(
   if (verifier !== undefined) fields.verified_by = verifier;
   if (fields.blocked_by !== undefined) await checkBlockedRef(db, fields.blocked_by);
 
-  const existing = input.id ? await getWpAny(db, String(input.id)) : null;
   if (existing?.deleted_at) throw new NotFoundError(`workpackage ${existing.id} is in the trash; restore it first`);
-  // Owner that stayed text; re-sending the stored text is not news.
+  // Owner that stayed text (a re-sent stored text has no `miss`).
   const ownerWarnings = (id: string): WpOwnerWarning[] =>
-    owner?.miss && !(existing && existing.owner_person_id === null && existing.owner_text === owner.text)
+    owner?.miss
       ? [{ ...ownerWarning("owner", owner.text!, owner.miss), entity: "workpackage", entity_id: id, related_id: "" }]
       : [];
   if (existing) {

@@ -8,7 +8,7 @@
  * that fails aborts the whole batch; Phase C maps the D1 message to the failing op.
  */
 import type { Caller, MilestoneRow, WorkpackageRow, WpOwnerWarning } from "../types";
-import { initialsCandidates, matchInitials, ownerWarning, type ResolvedRef } from "./persons";
+import { initialsCandidates, isStoredText, matchInitials, ownerWarning, type ResolvedRef } from "./persons";
 import { requireAction, toolAction, type Action } from "../auth/permissions";
 import { isAgent } from "../auth/caller";
 import { ackLine } from "../mcp/ack";
@@ -599,12 +599,16 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
   function planWp(i: number, key: string | undefined, ref: string | undefined, input: Obj, opArgs: Obj, expectedVersion?: number): Plan {
     const fields: Obj = normaliseWp(input);
     if (fields.status === "done" && fields.progress === undefined) fields.progress = 100;
+    const id0 = input.id !== undefined && input.id !== null ? String(input.id) : undefined;
+    const existing = id0 !== undefined ? (wps.get(id0) ?? null) : null;
     let owner: ResolvedRef | undefined;
     if (input.owner !== undefined) {
       const v = input.owner;
       if (v !== null && typeof v !== "string") throw new ValidationError("owner must be a person id, an email or a name");
       if (typeof v === "string" && v.trim().length > 200) throw new ValidationError("owner is longer than 200 characters");
-      owner = typeof v === "string" ? resolveOwner(v) : { person_id: null, text: null };
+      const stored = existing && { person_id: existing.owner_person_id, text: existing.owner_text };
+      if (typeof v !== "string") owner = { person_id: null, text: null };
+      else owner = isStoredText(stored, v) ? resolvePerson(v) : resolveOwner(v);
       fields.owner_person_id = owner.person_id;
       fields.owner_text = owner.text;
     }
@@ -647,17 +651,15 @@ export async function applyChanges(db: D1Database, projectId: string, rawOps: un
         }
       }
     }
-    const id0 = input.id !== undefined && input.id !== null ? String(input.id) : undefined;
     if (id0 !== undefined && targeted.has(id0))
       throw invalid("TARGET_DUPLICATE", `${id0} is already the target of an earlier op; merge the fields into one op`);
-    const existing = id0 !== undefined ? (wps.get(id0) ?? null) : null;
     const foreign = id0 !== undefined && !existing ? foreignWp.get(id0) : undefined;
     if (existing?.deleted_at || foreign?.deleted_at) throw new NotFoundError(`workpackage ${id0} is in the trash; restore it first`);
     if (foreign) throw new ValidationError(`workpackage ${foreign.id} belongs to project ${foreign.project_id}`);
     const ts = now();
-    // Owner that stayed text; re-sending the stored text is not news.
+    // Owner that stayed text (a re-sent stored text has no `miss`).
     const warnOwner = (id: string): void => {
-      if (!owner?.miss || (existing && existing.owner_person_id === null && existing.owner_text === owner.text)) return;
+      if (!owner?.miss) return;
       ownerWarnings.push({ op: i, ...ownerWarning("owner", owner.text!, owner.miss), entity: "workpackage", entity_id: id, related_id: "" });
     };
 
