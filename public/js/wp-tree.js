@@ -54,8 +54,14 @@ export function wpRow({ depth, fold, id = null, code, title, name = null, badges
     h("span.tw-dt", dates),
     h("span.tw-own", owner),
     h("div.tw-pct", progress),
-    below.length ? h("div.tw-below", ...below) : null,
+    below.length ? h("div.tw-below", ...below.map(quietActions)) : null,
   );
+}
+
+/** Marks row actions that sit in a tree row: the stylesheet shows Edit and the menu only with their row. */
+function quietActions(node) {
+  if (node?.classList?.contains("row-actions")) node.classList.add("tw-quiet");
+  return node;
 }
 
 /** List item for a row; top-level ones are one bordered block, deeper ones sit inside it. */
@@ -122,7 +128,7 @@ export function rowActions({ edit, primary = null, items = [], menuLabel, gate =
   const menuItems = items.filter(Boolean);
   const box = h(
     "div.actions.row-actions",
-    primary ? h("button.btn.small", { type: "button", on: { click: primary.onClick } }, primary.label) : null,
+    primary ? h("button.btn.small.row-primary", { type: "button", on: { click: primary.onClick } }, primary.label) : null,
     h(
       primary ? "button.btn.small.secondary" : "button.btn.small",
       { type: "button", on: { click: edit.onClick } },
@@ -166,7 +172,7 @@ export function slimMilestoneRow(ms, { today, titleOf, requiresText, unlocksText
       h("span.tw-ms-req", t("requires"), ": ", requiresText),
       h("span.tw-ms-unl", t("unlocks"), ": ", unlocksText),
     ),
-    actions ? h("div.tw-ms-below", actions) : null,
+    actions ? h("div.tw-ms-below", quietActions(actions)) : null,
   );
 }
 // /dialog layout
