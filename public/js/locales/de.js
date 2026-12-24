@@ -284,6 +284,16 @@ export default {
   fDecisionMaker: "Entscheider/in",
   fStakeholders: "Wichtige Stakeholder",
   fWaitingReason: "Grund für das Warten",
+  // review and check-back date
+  fWaitingUntil: "Erneut nachfragen am",
+  fReviewCheck: "Was zu prüfen ist",
+  fReviewCommand: "Befehl (optional)",
+  reviewCommandHint: "Eine Zeile. Der Tracker zeigt und kopiert ihn nur, er führt ihn nie aus.",
+  fReviewer: "Prüfer/in",
+  reviewerOwner: "(die verantwortliche Person)",
+  taskPanelToCheck: "Zu prüfen",
+  taskPanelReviewer: "Prüfer/in: {name}",
+  taskPanelNoReviewer: "Keine Prüfperson benannt.",
   waitingOnUntil: "Wartet auf {reason} bis {date}",
   waitingUntil: "Wartet bis {date}",
   fDropReason: "Grund für das Verwerfen",
@@ -365,7 +375,13 @@ export default {
   purge: "Endgültig löschen",
   purged: "Endgültig gelöscht.",
   confirmPurge: "„{name}“ endgültig löschen? Das kann nicht rückgängig gemacht werden.",
+  warnCode: {
+    REVIEWER_MISSING: "Keine Prüfperson bestimmbar: Der Eintrag erscheint bei Projektverantwortung und Entscheidung.",
+    OWNER_NOT_FOUND: "{field} „{value}“: keine passende Person, als Text gespeichert.",
+    OWNER_AMBIGUOUS: "{field} „{value}“: mehrere passende Personen, als Text gespeichert.",
+  },
   errCode: {
+    REVIEW_NOTE_MISSING: "Eine Prüfung braucht eine Notiz: Beschreiben Sie, was zu prüfen ist.",
     PROJECT_CLOSED:
       "Das Projekt ist abgeschlossen: Arbeitspakete können nicht hinzugefügt oder wieder geöffnet werden. Öffnen Sie zuerst das Projekt erneut.",
     PARENT_DELETED: "Stellen Sie zuerst das übergeordnete Element wieder her; es liegt noch im Papierkorb.",
