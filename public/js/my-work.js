@@ -11,8 +11,15 @@ import { waitingText } from "./task-panel.js";
 
 export const SECTIONS = ["check", "decisions", "ask", "doNext", "stale", "later", "recent"];
 
-/** "Do next" shows this many; "Show all" opens the rest. */
-export const NEXT_LIMIT = 7;
+// Side by side on a wide screen, each column with its own height; what is left of SECTIONS runs below both.
+const COLUMNS = [
+  ["check", "decisions", "ask"],
+  ["doNext", "stale", "later"],
+];
+
+/** "Do next" and "Later and waiting" show this many; "Show all" opens the rest. */
+export const ROW_LIMIT = 7;
+const LIMITED = ["doNext", "later"];
 
 const STALE_DAYS = 14;
 
@@ -219,16 +226,23 @@ const workPackageRow = (section) => (wp) => {
   );
 };
 
-// a review shows its note and command between the link and the buttons; finished work is one line
+// a review shows its note and command below the link, the buttons beside the last of them; finished work is one line
 const checkRow = (wp) => {
   const review = wp.status === "review";
+  const actions = h("div.mw-actions", rowActionsFor("check", wp));
   return h(
     "li.mw-row",
     { class: review ? "mw-review" : "mw-acting mw-ready", dataset: { project: wp.project_id, wp: wp.id } },
     wpLink(wp, review),
-    review ? reviewNote(wp.review_check_md) : null,
-    review ? reviewCommand(wp.review_command) : null,
-    h("div.mw-actions", rowActionsFor("check", wp)),
+    review
+      ? h(
+          "div.mw-review-body",
+          { class: wp.review_command ? "has-cmd" : "" },
+          reviewNote(wp.review_check_md),
+          reviewCommand(wp.review_command),
+          actions,
+        )
+      : actions,
   );
 };
 
@@ -275,11 +289,11 @@ const renderSection = (key, rows, error, opened) => {
     return section(h("h3", fold), list);
   }
   const more =
-    key === "doNext" && rows.length > NEXT_LIMIT
+    LIMITED.includes(key) && rows.length > ROW_LIMIT
       ? toggleButton(
           "linkbtn.mw-more",
           (open) => (open ? t("mw.showLess") : t("mw.showAll", { n: rows.length })),
-          (open) => rows.slice(NEXT_LIMIT).forEach((item) => (item.hidden = !open)),
+          (open) => rows.slice(ROW_LIMIT).forEach((item) => (item.hidden = !open)),
           opened,
         )
       : null;
@@ -290,7 +304,8 @@ const renderSection = (key, rows, error, opened) => {
  * @param {{ gates: object[], reviews?: object[], ready?: object[], wps: object[], recent: object[],
  *   reviewsError?: string, recentError?: string }} data
  * @param {{ today: string, opened?: string | null }} opts opened: the section to draw unfolded
- * @returns {HTMLElement} div.my-work with one section.mw-section per SECTIONS entry, in that order
+ * @returns {HTMLElement} div.my-work with one section.mw-section per SECTIONS entry, in that order; the COLUMNS sit
+ *   in div.mw-cols, which has the class "single" (one full-width column) when one of them has no rows and no error
  */
 export function myWorkSections(data, { today, opened = null }) {
   const work = workSections(data, today);
@@ -318,8 +333,15 @@ export function myWorkSections(data, { today, opened = null }) {
   };
   const errors = { check: data?.reviewsError, recent: data?.recentError };
 
+  const draw = (key) => renderSection(key, rows[key], errors[key], key === opened);
+  const filled = (keys) => keys.some((key) => rows[key].length || errors[key]);
   return h(
     "div.my-work",
-    SECTIONS.map((key) => renderSection(key, rows[key], errors[key], key === opened)),
+    h(
+      "div.mw-cols",
+      { class: COLUMNS.every(filled) ? "" : "single" },
+      COLUMNS.map((keys) => h("div.mw-col", keys.map(draw))),
+    ),
+    SECTIONS.filter((key) => !COLUMNS.flat().includes(key)).map(draw),
   );
 }

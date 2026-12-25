@@ -251,7 +251,7 @@ export async function renderMyWork(main, state) {
       void load(host);
     });
 
-    clear(content, h("div.toolbar", {}, h("h2", { tabindex: "-1" }, t("mw.title")), scopeSelect, projectSelect), host);
+    clear(content, h("div.toolbar.mw-toolbar", {}, h("h2", { tabindex: "-1" }, t("mw.title")), scopeSelect, projectSelect), host);
     await load(host);
   }
 

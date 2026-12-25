@@ -193,6 +193,36 @@ describe("myWorkSections", () => {
     expect(sectionOf(render({ wps: rows.slice(0, 7) }), "doNext").querySelector("button.mw-more")).toBeNull();
   });
 
+  it("shows seven rows of Later and waiting and opens the rest in place", () => {
+    const rows = Array.from({ length: 8 }, (_, i) => wp(String(i), { status: "blocked" }));
+    const section = sectionOf(render({ wps: rows }), "later");
+    const hidden = () => section.querySelectorAll("li.mw-row").filter((li) => li.hidden).length;
+    const more = section.querySelector("button.mw-more")!;
+    expect(hidden()).toBe(1);
+    expect(section.querySelector("span.mw-count")!.textContent).toBe("8");
+    dispatch(doc, more, "click");
+    expect(hidden()).toBe(0);
+  });
+
+  it("puts what waits for me and what I work on in separate columns, recent changes below both", () => {
+    const root = render({ reviews: [review("a")], wps: [wp("d", { end_date: today })] });
+    const keys = (el: FEl) => el.querySelectorAll("section.mw-section").map((s) => s.dataset.section);
+    expect(root.querySelectorAll("div.mw-col").map(keys)).toEqual([
+      ["check", "decisions", "ask"],
+      ["doNext", "stale", "later"],
+    ]);
+    expect(keys(root.querySelector("div.mw-cols")!)).not.toContain("recent");
+  });
+
+  it("uses one column when a side has nothing to show; an error counts as something", () => {
+    const single = (data: Record<string, unknown>) => render(data).querySelector("div.mw-cols")!.classList.contains("single");
+    const work = [wp("d", { end_date: today })];
+    expect(single({ wps: work })).toBe(true);
+    expect(single({ reviews: [review("a")] })).toBe(true);
+    expect(single({ reviews: [review("a")], wps: work })).toBe(false);
+    expect(single({ reviewsError: "down", wps: work })).toBe(false);
+  });
+
   it("folds 'Needs a new date' behind a button with aria-expanded", () => {
     const root = render({ wps: [wp("s", { end_date: "2026-01-01" })] });
     const section = sectionOf(root, "stale");

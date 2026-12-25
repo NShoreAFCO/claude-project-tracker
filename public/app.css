@@ -3232,9 +3232,26 @@ fieldset.rule-kind label.check {
 }
 
 /* my work */
-.my-work {
+.my-work,
+.mw-cols,
+.mw-col {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
+  align-content: start;
+}
+/* two columns of rows need more than the usual page width */
+main:has(.my-work) {
+  max-width: 1700px;
+}
+.mw-toolbar h2 {
+  margin: 0 0.4rem 0 0;
+}
+@media (min-width: 700px) {
+  .mw-toolbar select {
+    flex: 0 1 auto;
+    width: auto;
+  }
 }
 .my-work-host {
   margin-top: 0.75rem;
@@ -3304,10 +3321,23 @@ a.mw-link {
   flex: none;
   margin-right: 0.75rem;
 }
-.mw-review .review-note,
-.mw-review .review-cmd,
-.mw-review .mw-actions {
-  margin: 0 0.75rem 0.5rem;
+.mw-review-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.75rem 0.5rem;
+}
+.mw-review-body .review-note,
+.mw-review-body .review-cmd {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.mw-review-body.has-cmd .review-note {
+  flex-basis: 100%;
+}
+.mw-review-body .review-cmd code {
+  flex-basis: 9rem;
 }
 /* review actions in the task panel */
 .review-actions {
@@ -3411,14 +3441,16 @@ a.mw-link {
   min-width: 0;
 }
 .mw-section .empty {
-  padding: 0.75rem 1rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 0.875rem;
   text-align: left;
   color: var(--color-text-muted);
 }
 @media (min-width: 1400px) {
-  .my-work {
+  .mw-cols:not(.single) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
   }
 }
 /* /my work */
