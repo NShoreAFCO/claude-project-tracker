@@ -37,8 +37,16 @@ describe("grid URL state", () => {
     expect(gridHash({ ...empty(), completed: "hide" })).toBe("#/");
   });
 
+  it("writes the view only when it is not the default list", () => {
+    expect(gridHash({ ...empty(), view: "list" })).toBe("#/");
+    expect(gridHash({ ...empty(), view: "cards" })).toBe("#/?view=cards");
+    const f: any = empty();
+    expect(applyGridQuery(f, q("view=list"))).toBe(true);
+    expect(f.view).toBe("list");
+  });
+
   it("round-trips parse and build", () => {
-    const f = { ...empty(), kpi: "overdue_milestones", category: "research", status: "active", completed: "all", tags: ["a", "b"], owner: "u1", health: "at_risk", view: "list" };
+    const f = { ...empty(), kpi: "overdue_milestones", category: "research", status: "active", completed: "all", tags: ["a", "b"], owner: "u1", health: "at_risk", view: "cards" };
     const hash = gridHash(f);
     const g = empty();
     expect(applyGridQuery(g, q(hash.split("?")[1]))).toBe(true);

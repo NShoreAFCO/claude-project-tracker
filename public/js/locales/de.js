@@ -481,6 +481,7 @@ export default {
   ganttProject: "Projekt",
   ganttAllProjects: "Alle Projekte",
   ganttDoneProjects: "Abgeschlossene Projekte ({n})",
+  ganttDropped: "Verworfene anzeigen ({n})",
   ganttCollapse: "{title} einklappen",
   ganttExpand: "{title} ausklappen",
   ganttOpenProject: "{title} öffnen",
@@ -633,9 +634,11 @@ export default {
   riskChipTip: "{open} offene Einträge, höchster Wert {max}, {noAction} mit Wert 15+ ohne Maßnahme",
   chipStale: "Kein Fortschritt",
   staleHint: "Seit länger als dem Grenzwert kein Fortschritt.",
-  basisLabel: { derived: "Fortschritt aus Arbeitspaketen", manual: "Manuell" },
+  basisLabel: { manual: "Manuell" },
   basisDerived: "{done} von {total} Arbeitspaketen erledigt, gewichtet {pct}",
   basisManual: "von Hand gesetzt: {reason}",
+  progressCount: "{done} von {total} erledigt · {pct}",
+  progressPlanAt: "Plan {pct}",
   adjustProgress: "Fortschritt anpassen",
   adjustProgressTitle: "Fortschritt anpassen: {name}",
   adjustProgressHint: "Der Fortschritt wird nicht mehr mit dem Regler in der Liste verschoben. Neuen Wert hier setzen.",
@@ -844,6 +847,10 @@ export default {
   twColDates: "Termine",
   twColOwner: "Verantwortlich",
   // /tier language
+  // work pip
+  pipOwn: "Ihre Arbeit",
+  pipBelow: "Ihre Arbeit darunter",
+  // /work pip
   // dialog layout
   doneCount: "{n} erledigt",
   doneShow: "Anzeigen",
@@ -912,7 +919,7 @@ export default {
       wps: "Arbeitspakete",
       activity: "Letzte Aktivität",
     },
-    wp: { open: "{n} offen", in_progress: "{n} in Arbeit", in_review: "{n} in Prüfung", waiting_blocked: "{n} wartend oder blockiert", done: "{n} erledigt" },
+    wp: { open: "{n} offen", in_progress: "{n} in Arbeit", in_review: "{n} in Prüfung", waiting_blocked: "{n} wartend", done: "{n} erledigt" },
     empty: "Keine Projekte entsprechen den Filtern.",
     view: "Ansicht",
     cards: "Karten",
@@ -949,4 +956,18 @@ export default {
     checkBackPast: "Das Datum zum Nachfragen muss heute oder später sein.",
   },
   // /new date dialog
+  // status panel
+  projectDetails: "Details",
+  statusPanel: {
+    label: "Projektstand",
+    now: "Jetzt",
+    waiting: "Wartet auf Sie",
+    next: "Als Nächstes",
+    finished: "Kürzlich erledigt",
+    nothingWaiting: "Nichts wartet auf Sie",
+    more: "+{n} weitere",
+    gate: "Gate: {name}",
+    tag: { check: "prüfen", ask: "nachfragen" },
+  },
+  // /status panel
 };

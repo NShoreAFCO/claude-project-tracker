@@ -10,7 +10,7 @@ import type {
   WorkpackageRow,
   WriteWarning,
 } from "../types";
-import { buildWpTree, computeProjectProgress, leafCounts, progressBasis, type ProgressBasis, type WpCounts } from "./progress";
+import { buildWpTree, computeProjectProgress, leafCounts, progressBasis, progressPlan, type ProgressBasis, type WpCounts } from "./progress";
 import { QUALIFIES, listMilestones, lockedWpIds } from "./milestones";
 import { PROJECT_CATEGORIES, checkCategory } from "./categories";
 import { isStoredText, ownerWarning, personOuts, personRefInput, personRefOut, refInitials, type PersonMiss } from "./persons";
@@ -42,6 +42,7 @@ import { isAgent } from "../auth/caller";
 import { requireAction } from "../auth/permissions";
 import { POLICY } from "../policy";
 import { activitySet, isSystem, projectStale } from "./activity";
+import { recentWorkStmt, type RecentWorkRow } from "./recent-work";
 import { omitInternal, redactEvents } from "./internal";
 import {
   ConflictError,
@@ -117,6 +118,8 @@ export type ProjectCard = {
   status: string;
   origin: string;
   progress: number;
+  /** Where progress should be today; null without dated work packages or with manual progress. */
+  progress_plan: number | null;
   start_date: string | null;
   target_date: string | null;
   tags: string[];
@@ -141,6 +144,8 @@ export type ProjectCard = {
   current_gate: CurrentGate | null;
   /** Last progress (log_progress, status change, WP done); not touched by system writes. */
   last_activity: string | null;
+  /** Newest event of a person or agent in the last 7 days, null without one (see recent-work.ts). */
+  last_work: string | null;
   /** Active project without progress for stale_days (policy, per-category override). */
   stale: boolean;
   open_branches: number;
@@ -340,7 +345,7 @@ export async function listProjects(
   /** The reader; viewers get cards without the internal fields (spec F12). Omitted = internal read. */
   by?: Caller,
 ): Promise<ProjectCard[]> {
-  const [projects, wps, branches, docs, ms, gates] = await db.batch([
+  const [projects, wps, branches, docs, ms, gates, work] = await db.batch([
     filter.status
       ? db.prepare(`SELECT * FROM project WHERE status = ? AND ${LIVE()} ORDER BY updated_at DESC`).bind(filter.status)
       : db.prepare(`SELECT * FROM project WHERE ${LIVE()} ORDER BY updated_at DESC`),
@@ -354,7 +359,9 @@ export async function listProjects(
       `SELECT m.project_id, m.id, m.title, m.due_date, m.reached_at, ${latestDecisionSql("m")} AS latest FROM milestone m
        WHERE ${gateClosedSql("m")} ORDER BY m.due_date IS NULL, m.due_date, m.sort, m.title, m.id`,
     ),
+    recentWorkStmt(db),
   ]);
+  const lastWork = new Map((work.results as RecentWorkRow[]).map((r) => [r.project_id, r.last_work]));
   const currentGate = new Map<string, CurrentGate>();
   for (const g of gates.results as Array<{ project_id: string; id: string; title: string; due_date: string | null; reached_at: string | null; latest: string | null }>)
     if (!currentGate.has(g.project_id))
@@ -395,6 +402,7 @@ export async function listProjects(
         status: p.status,
         origin: p.origin,
         progress: computeProjectProgress(p, list),
+        progress_plan: progressPlan(list, now().slice(0, 10), p.progress_mode),
         start_date: p.start_date,
         target_date: p.target_date,
         tags: parseJsonArray(p.tags),
@@ -413,6 +421,7 @@ export async function listProjects(
         next_milestone: nextMs.get(p.id) ?? null,
         current_gate: currentGate.get(p.id) ?? null,
         last_activity: p.last_progress_at ?? p.created_at,
+        last_work: lastWork.get(p.id) ?? null,
         stale: projectStale(p),
         open_branches: openBranches.get(p.id) ?? 0,
         context_docs: docCount.get(p.id) ?? 0,

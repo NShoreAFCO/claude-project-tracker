@@ -122,7 +122,7 @@ describe("grid with health", () => {
     main = doc.createElement("main");
     doc.body.append(main);
     state = {
-      filter: { status: "", tag: "", category: "", owner: "" },
+      filter: { status: "", tag: "", category: "", owner: "", view: "cards" },
       projects: [
         full("a", H("late", "milestone_overdue", "gate_tomorrow")),
         full("b", H("at_risk", "wp_blocked")),
@@ -209,7 +209,7 @@ describe("health filter logic", () => {
   it("survives a reload via storage", () => {
     const m = new Map<string, string>();
     const s = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
-    saveGridFilter({ health: "at_risk", tags: [], status: "", owner: "" }, s);
+    saveGridFilter({ health: "at_risk", tags: [], status: "", owner: "", view: "cards" }, s);
     const f: any = { status: "", owner: "", category: "" };
     loadGridFilter(f, s);
     expect(f.health).toBe("at_risk");

@@ -468,6 +468,7 @@ export default {
   ganttProject: "Project",
   ganttAllProjects: "All projects",
   ganttDoneProjects: "Completed projects ({n})",
+  ganttDropped: "Show dropped ({n})",
   ganttCollapse: "Collapse {title}",
   ganttExpand: "Expand {title}",
   ganttOpenProject: "Open {title}",
@@ -620,9 +621,11 @@ export default {
   riskChipTip: "{open} open entries, highest score {max}, {noAction} scored 15+ without an action",
   chipStale: "No progress",
   staleHint: "No progress for longer than the stale limit.",
-  basisLabel: { derived: "Progress from work packages", manual: "Manual" },
+  basisLabel: { manual: "Manual" },
   basisDerived: "{done} of {total} work packages done, weighted {pct}",
   basisManual: "set by hand: {reason}",
+  progressCount: "{done} of {total} done · {pct}",
+  progressPlanAt: "plan {pct}",
   adjustProgress: "Adjust progress",
   adjustProgressTitle: "Adjust progress: {name}",
   adjustProgressHint: "Progress is not moved with the slider in the list. Set the new value here.",
@@ -831,6 +834,10 @@ export default {
   twColDates: "Dates",
   twColOwner: "Owner",
   // /tier language
+  // work pip
+  pipOwn: "Your work",
+  pipBelow: "Your work below",
+  // /work pip
   // dialog layout
   doneCount: "{n} done",
   doneShow: "Show",
@@ -899,7 +906,7 @@ export default {
       wps: "Work packages",
       activity: "Last activity",
     },
-    wp: { open: "{n} open", in_progress: "{n} in progress", in_review: "{n} in review", waiting_blocked: "{n} waiting or blocked", done: "{n} done" },
+    wp: { open: "{n} open", in_progress: "{n} doing", in_review: "{n} review", waiting_blocked: "{n} waiting", done: "{n} done" },
     empty: "No projects match the filters.",
     view: "View",
     cards: "Cards",
@@ -936,4 +943,18 @@ export default {
     checkBackPast: "The check-back date must be today or later.",
   },
   // /new date dialog
+  // status panel
+  projectDetails: "Details",
+  statusPanel: {
+    label: "Project status",
+    now: "Now",
+    waiting: "Waiting on you",
+    next: "Next",
+    finished: "Finished lately",
+    nothingWaiting: "Nothing waiting on you",
+    more: "+{n} more",
+    gate: "Gate: {name}",
+    tag: { check: "check", ask: "ask again" },
+  },
+  // /status panel
 };

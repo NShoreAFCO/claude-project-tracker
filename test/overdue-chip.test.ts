@@ -61,7 +61,7 @@ describe("overdue chip", () => {
     ...over,
   });
   const grid = (p: any) => {
-    renderGrid(main as any, { filter: { status: "", tag: "", category: "", owner: "" }, projects: [p], persons: [], summary: null });
+    renderGrid(main as any, { filter: { status: "", tag: "", category: "", owner: "", view: "cards" }, projects: [p], persons: [], summary: null });
     return main.querySelector("article.card")!;
   };
 

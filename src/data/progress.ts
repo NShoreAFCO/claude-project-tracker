@@ -5,10 +5,11 @@ import { parseJsonArray } from "./util";
 const round1 = (n: number): number => Math.round(n * 10) / 10;
 
 /**
- * Effective progress (0..100) per work package. Leaves use their own progress ('done' counts as 100);
- * parents use the weighted mean of their non-dropped children (own progress if all children are dropped).
+ * The weighted tree walk. A work package without non-dropped children takes `leaf`; a parent takes the weighted
+ * mean of its children (`leaf` of itself if their weights sum to 0). A null value is left out, weight included,
+ * and a parent with only null children is null.
  */
-export function computeWpProgress(wps: WorkpackageRow[]): Map<string, number> {
+function rollUp<L extends number | null>(wps: WorkpackageRow[], leaf: (w: WorkpackageRow) => L): Map<string, number | L> {
   const byId = new Map(wps.map((w) => [w.id, w]));
   const children = new Map<string, WorkpackageRow[]>();
   for (const w of wps) {
@@ -19,31 +20,25 @@ export function computeWpProgress(wps: WorkpackageRow[]): Map<string, number> {
     }
   }
 
-  const result = new Map<string, number>();
+  const result = new Map<string, number | L>();
   const visiting = new Set<string>();
 
-  const own = (w: WorkpackageRow): number => (w.status === "done" ? 100 : w.progress);
-
-  const visit = (w: WorkpackageRow): number => {
+  const visit = (w: WorkpackageRow): number | L => {
     const cached = result.get(w.id);
     if (cached !== undefined) return cached;
-    if (visiting.has(w.id)) return own(w); // cycle guard: treat as leaf
+    if (visiting.has(w.id)) return leaf(w); // cycle guard: treat as leaf
     visiting.add(w.id);
     const kids = (children.get(w.id) ?? []).filter((c) => c.status !== "dropped");
-    let value: number;
+    let value: number | L;
     if (!kids.length) {
-      value = own(w);
+      value = leaf(w);
     } else {
-      let sum = 0;
-      let weight = 0;
-      for (const c of kids) {
-        sum += visit(c) * c.weight;
-        weight += c.weight;
-      }
-      value = weight > 0 ? sum / weight : own(w);
+      const values = kids.map((c) => ({ value: visit(c), weight: c.weight }));
+      // only a null leaf value can make every child null
+      value = values.every((v) => v.value === null) ? (null as L) : (weightedMean(values) ?? leaf(w));
     }
     visiting.delete(w.id);
-    value = round1(value);
+    if (value !== null) value = round1(value);
     result.set(w.id, value);
     return value;
   };
@@ -52,19 +47,53 @@ export function computeWpProgress(wps: WorkpackageRow[]): Map<string, number> {
   return result;
 }
 
+/** Weighted mean of the non-null values; null when their weights sum to 0. */
+function weightedMean(items: Array<{ value: number | null; weight: number }>): number | null {
+  let sum = 0;
+  let weight = 0;
+  for (const i of items) {
+    if (i.value === null) continue;
+    sum += i.value * i.weight;
+    weight += i.weight;
+  }
+  return weight > 0 ? sum / weight : null;
+}
+
+/** Top-level, non-dropped work packages: what a project percentage averages. */
+function topLevel(wps: WorkpackageRow[]): WorkpackageRow[] {
+  const ids = new Set(wps.map((w) => w.id));
+  return wps.filter((w) => (!w.parent_id || !ids.has(w.parent_id)) && w.status !== "dropped");
+}
+
+/**
+ * Effective progress (0..100) per work package. Leaves use their own progress ('done' counts as 100);
+ * parents use the weighted mean of their non-dropped children (own progress if all children are dropped).
+ */
+export function computeWpProgress(wps: WorkpackageRow[]): Map<string, number> {
+  return rollUp<number>(wps, (w) => (w.status === "done" ? 100 : w.progress));
+}
+
 /** Project progress: manual value, or weighted mean of top-level, non-dropped work packages. */
 export function computeProjectProgress(project: Pick<ProjectRow, "progress_mode" | "progress_manual">, wps: WorkpackageRow[]): number {
   if (project.progress_mode === "manual") return round1(project.progress_manual ?? 0);
   const eff = computeWpProgress(wps);
-  const ids = new Set(wps.map((w) => w.id));
-  const top = wps.filter((w) => (!w.parent_id || !ids.has(w.parent_id)) && w.status !== "dropped");
-  let sum = 0;
-  let weight = 0;
-  for (const w of top) {
-    sum += (eff.get(w.id) ?? 0) * w.weight;
-    weight += w.weight;
-  }
-  return weight > 0 ? round1(sum / weight) : 0;
+  const mean = weightedMean(topLevel(wps).map((w) => ({ value: eff.get(w.id) ?? 0, weight: w.weight })));
+  return mean === null ? 0 : round1(mean);
+}
+
+/**
+ * Where progress should be on `today` (YYYY-MM-DD): the same weighting with each leaf at 100 when its end date is
+ * before today, else 0. Leaves without an end date are left out. Null when nothing is dated or progress is manual.
+ */
+export function progressPlan(
+  wps: WorkpackageRow[],
+  today: string,
+  mode: ProjectRow["progress_mode"] = "derived",
+): number | null {
+  if (mode === "manual") return null;
+  const plan = rollUp<number | null>(wps, (w) => (w.end_date ? (w.end_date < today ? 100 : 0) : null));
+  const mean = weightedMean(topLevel(wps).map((w) => ({ value: plan.get(w.id) ?? null, weight: w.weight })));
+  return mean === null ? null : round1(mean);
 }
 
 export type WpNode<T extends WorkpackageRow> = T & {

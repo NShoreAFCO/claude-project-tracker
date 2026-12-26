@@ -85,18 +85,36 @@ export function loadGridFilter(filter, storage) {
 let hydrated = false;
 
 const VIEWS = ["cards", "list"];
+const DEFAULT_VIEW = "list";
 
 /** Storage key of the remembered view: one per person (`anon` while nobody is known). */
 export const gridViewKey = () => `tracker.gridView.${getMe()?.id || "anon"}`;
 
-/** The remembered view of the current person; `cards` when nothing usable is stored or storage throws. */
+/** The remembered view of the current person; `list` when nothing usable is stored or storage throws. */
 export function loadGridView(storage) {
   try {
     const v = (storage ?? globalThis.localStorage)?.getItem(gridViewKey());
-    return VIEWS.includes(v) ? v : "cards";
+    return VIEWS.includes(v) ? v : DEFAULT_VIEW;
   } catch {
-    return "cards";
+    return DEFAULT_VIEW;
   }
+}
+
+const RECENT_WORK_MS = 7 * 86400000;
+
+/**
+ * Order of both views: worked on in the last 7 days (newest first), then late projects, then the rest, both by
+ * title. A late project with recent work is in the first group.
+ */
+export function orderProjects(projects, now = Date.now()) {
+  const worked = (p) => {
+    const at = Date.parse(p.last_work ?? "");
+    return at >= now - RECENT_WORK_MS ? at : null;
+  };
+  const group = (p) => (worked(p) !== null ? 0 : p.health?.state === "late" ? 1 : 2);
+  return [...projects].sort(
+    (a, b) => group(a) - group(b) || (worked(b) ?? 0) - (worked(a) ?? 0) || a.title.localeCompare(b.title),
+  );
 }
 
 export function saveGridView(view, storage) {
@@ -107,7 +125,10 @@ export function saveGridView(view, storage) {
   }
 }
 
-/** Filter as URL query params (`attention`, `cat`, `status`, `completed`, `tags`, `owner`); defaults are omitted. */
+/**
+ * Filter as URL query params (`attention`, `cat`, `status`, `completed`, `tags`, `owner`); defaults are omitted.
+ * `view=list` stays while the stored choice differs, else a reload would leave the list.
+ */
 export function filterToQuery(filter) {
   const p = new URLSearchParams();
   if (KPI_KEYS.includes(filter.kpi)) p.set("attention", filter.kpi);
@@ -117,7 +138,7 @@ export function filterToQuery(filter) {
   if (checkedTags(filter).length) p.set("tags", checkedTags(filter).join(","));
   if (filter.owner) p.set("owner", filter.owner);
   if (HEALTH_ORDER.includes(filter.health)) p.set("health", filter.health);
-  if (filter.view === "list") p.set("view", "list");
+  if (VIEWS.includes(filter.view) && (filter.view !== DEFAULT_VIEW || loadGridView() !== DEFAULT_VIEW)) p.set("view", filter.view);
   return p;
 }
 
@@ -256,8 +277,8 @@ function card(p, persons, blockedIds = null) {
       h("div.status-row", personBadge(owner, { label: t("fOwner") })),
       flagChips(p, blockedIds),
       p.summary ? h("p.summary", p.summary) : null,
-      progressBar(p.progress),
-      h("div.meta", basisLabel(p.progress_basis)),
+      progressBar(p.progress, undefined, { plan: p.progress_plan, basis: p.progress_basis }),
+      p.progress_basis?.mode === "manual" ? h("div.meta", basisLabel(p.progress_basis)) : null,
       h("div.meta", h("span", t("lastActivity"), ": ", h("b", fmtDateTime(p.last_activity)))),
     ),
     p.blocked?.length
@@ -278,7 +299,7 @@ function noTargetChip(p) {
 }
 
 /** `all` = the unfiltered project list: a category is empty only when it has no projects at all. */
-function categoryBlocks(shown, persons, filter, all = shown, blockedIds = null, view = "cards") {
+function categoryBlocks(shown, persons, filter, all = shown, blockedIds = null) {
   return [...PROJECT_CATEGORIES, null]
     .map((key) => {
       const projects = shown.filter((p) => knownCategory("p", p.category) === key);
@@ -289,12 +310,10 @@ function categoryBlocks(shown, persons, filter, all = shown, blockedIds = null, 
           "section.cat-block",
           { "aria-label": label },
           h("header.cat-head", catDot("p", key), h("h2", label), h("span.count", String(projects.length))),
-          view === "list"
-            ? h("div.list-scroll", listView(projects, { persons, onOpen: openProject }))
-            : h(
-                "div.cards",
-                projects.map((p) => card(p, persons, blockedIds)),
-              ),
+          h(
+            "div.cards",
+            projects.map((p) => card(p, persons, blockedIds)),
+          ),
         );
       }
 
@@ -487,7 +506,7 @@ export function renderGrid(main, state, restore = null) {
   );
   attentionSel.value = kpi;
 
-  const shown = filterProjects(state.projects, filter, kpiIds);
+  const shown = orderProjects(filterProjects(state.projects, filter, kpiIds));
 
   // Health filter row: counts over the projects shown without the health filter itself, so the other states stay clickable
   const counts = {};
@@ -531,7 +550,11 @@ export function renderGrid(main, state, restore = null) {
       can("write") ? h("button.btn", { type: "button", on: { click: () => projectForm(null) } }, `+ ${t("newProject")}`) : null,
     ),
     healthRow,
-    shown.length ? categoryBlocks(shown, persons, filter, state.projects, new Set(state.summary?.blocked?.project_ids ?? []), view) : h("p.empty", t("noProjects")),
+    !shown.length
+      ? h("p.empty", t("noProjects"))
+      : view === "list"
+        ? h("div.list-scroll", listView(shown, { persons, onOpen: openProject }))
+        : categoryBlocks(shown, persons, filter, state.projects, new Set(state.summary?.blocked?.project_ids ?? [])),
   );
 
   if (restore?.key) {

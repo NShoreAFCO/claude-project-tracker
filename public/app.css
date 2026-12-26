@@ -321,6 +321,7 @@ button.badge {
 
 /* ---- progress */
 .bar {
+  position: relative;
   height: 0.6rem;
   background: var(--color-tint);
   border: 1px solid var(--color-border);
@@ -331,6 +332,15 @@ button.badge {
   display: block;
   height: 100%;
   background: var(--color-primary);
+}
+/* plan mark: the halo keeps it visible on the filled and on the empty part */
+.bar > .plan-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--color-text-strong);
+  box-shadow: 0 0 0 1px var(--color-surface);
 }
 .progress-row {
   display: flex;
@@ -2200,7 +2210,7 @@ details.cat-empty[open] > summary.cat-head::before {
   display: grid;
   align-items: center;
   column-gap: 10px;
-  grid-template-columns: [fold] 36px [code] 66px [ttl] minmax(0, 1fr) [st] 104px [dt] 200px [own] 34px [pct] 130px;
+  grid-template-columns: [fold] 36px [code] 66px [ttl] minmax(0, 1fr) [st] 104px [dt] 200px [own] var(--tw-own-w, 92px) [pct] 130px;
 }
 .tw-head {
   font-size: 12px;
@@ -2421,6 +2431,13 @@ details.cat-empty[open] > summary.cat-head::before {
 .tw-headrow {
   list-style: none;
 }
+/* a mid-width dialog: the owner column gives the title what it can spare ("Verantwortlich" still fits) */
+@container (max-width: 899px) {
+  .tw-head,
+  .tw-row {
+    --tw-own-w: 80px;
+  }
+}
 @container (max-width: 720px) {
   .tw-head {
     display: none;
@@ -2482,6 +2499,26 @@ details.cat-empty[open] > summary.cat-head::before {
 }
 /* /tier language */
 
+/* work pip: in the gap left of the code; drawn with its border, so it survives forced colours */
+.tw-code {
+  position: relative;
+}
+.tw-pip {
+  position: absolute;
+  left: -9px;
+  top: 50%;
+  transform: translateY(-50%);
+  box-sizing: border-box;
+  width: 7px;
+  height: 7px;
+  border: 4px solid var(--color-primary);
+  border-radius: 50%;
+}
+.tw-pip.below {
+  border-width: 1.5px;
+}
+/* /work pip */
+
 /* dialog layout */
 /* fixed height with its own scroll; the page behind stays put */
 html.dlg-lock {
@@ -2521,6 +2558,22 @@ dialog.fixed .modal-foot {
   align-items: center;
   gap: 6px;
   flex-wrap: nowrap;
+}
+/* quiet tree rows: Edit and the menu show with their row; opacity keeps their space and their place in the tab order */
+.tw-quiet > :not(.row-primary) {
+  opacity: 0;
+}
+.tw-row:hover .tw-quiet > *,
+.tw-row:focus-within .tw-quiet > *,
+.tw-ms:hover .tw-quiet > *,
+.tw-ms:focus-within .tw-quiet > *,
+.tw-quiet:has([aria-expanded="true"]) > * {
+  opacity: 1;
+}
+@media (hover: none) {
+  .tw-quiet > :not(.row-primary) {
+    opacity: 1;
+  }
 }
 /* slim gate and milestone rows */
 /* same fold / code / title columns as the work package rows, so the actions start at the title */
@@ -2944,16 +2997,16 @@ dialog.fixed .modal-foot {
   outline-offset: 2px;
 }
 .list-view .health-reason,
+.list-view .list-cat,
 .list-view .list-next-date,
 .list-view .wp-counts {
   font-size: 13px;
   color: var(--color-text-muted);
 }
 .list-view .health-reason {
-  max-width: 28ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 36ch;
+  min-width: 22ch;
+  overflow-wrap: break-word;
 }
 .list-view .list-next-title {
   max-width: 24ch;
@@ -2961,12 +3014,8 @@ dialog.fixed .modal-foot {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.list-view td.num,
-.list-view th:nth-child(8) {
-  text-align: right;
-}
 .list-view .progress-row {
-  min-width: 90px;
+  min-width: 150px;
 }
 .list-view td.empty {
   text-align: center;
@@ -3183,9 +3232,26 @@ fieldset.rule-kind label.check {
 }
 
 /* my work */
-.my-work {
+.my-work,
+.mw-cols,
+.mw-col {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
+  align-content: start;
+}
+/* two columns of rows need more than the usual page width */
+main:has(.my-work) {
+  max-width: 1700px;
+}
+.mw-toolbar h2 {
+  margin: 0 0.4rem 0 0;
+}
+@media (min-width: 700px) {
+  .mw-toolbar select {
+    flex: 0 1 auto;
+    width: auto;
+  }
 }
 .my-work-host {
   margin-top: 0.75rem;
@@ -3255,10 +3321,23 @@ a.mw-link {
   flex: none;
   margin-right: 0.75rem;
 }
-.mw-review .review-note,
-.mw-review .review-cmd,
-.mw-review .mw-actions {
-  margin: 0 0.75rem 0.5rem;
+.mw-review-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.75rem 0.5rem;
+}
+.mw-review-body .review-note,
+.mw-review-body .review-cmd {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.mw-review-body.has-cmd .review-note {
+  flex-basis: 100%;
+}
+.mw-review-body .review-cmd code {
+  flex-basis: 9rem;
 }
 /* review actions in the task panel */
 .review-actions {
@@ -3362,14 +3441,16 @@ a.mw-link {
   min-width: 0;
 }
 .mw-section .empty {
-  padding: 0.75rem 1rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 0.875rem;
   text-align: left;
   color: var(--color-text-muted);
 }
 @media (min-width: 1400px) {
-  .my-work {
+  .mw-cols:not(.single) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
   }
 }
 /* /my work */
@@ -3417,3 +3498,66 @@ a.mw-link {
   white-space: nowrap;
   max-width: 100%;
 }
+
+/* status panel */
+.status-panel {
+  container: status-panel / inline-size;
+  margin-bottom: 0.8rem;
+}
+.sp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+}
+.sp-reason {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sp-head .progress-row {
+  flex: 1 1 220px;
+}
+.sp-cols {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+.sp-col h3 {
+  margin: 0.8rem 0 0.3rem;
+  font-size: 1rem;
+}
+.sp-col ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sp-col li {
+  padding: 0.15rem 0;
+}
+.sp-col .sp-entry {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.sp-code {
+  font-family: monospace;
+}
+.sp-tag {
+  font-size: 0.8em;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 0 0.3em;
+  white-space: nowrap;
+}
+/* dialog under 900 px and under 560 px; the panel is 2rem narrower than the dialog */
+@container status-panel (max-width: 867px) {
+  .sp-cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container status-panel (max-width: 527px) {
+  .sp-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* /status panel */
