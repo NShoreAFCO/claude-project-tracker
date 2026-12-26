@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.10.0 — 2026-12-26 (where the project stands)
+
+No migration when you come from v0.9.0 (from an older version, follow the v0.9.0 notes first: migration 0009). Deploy only. MCP unchanged. Reload open dashboard tabs afterwards. No breaking change.
+
+### Added
+- Project page: a status panel above the tree with the health and its full reason, the progress bar, and four short lists: Now, Waiting on you, Next, Finished lately. An entry jumps to its row in the tree.
+- Progress bars carry a thin mark for where the plan should be today. The tooltip names both values and how the progress is calculated.
+- The tree marks the rows with your work with a dot, and folded parents above them with a ring.
+- The Gantt hides dropped items. "Show dropped" brings them back and is kept in the address.
+- `GET /api/projects` returns `last_work` and `progress_plan`; `GET /api/projects/:id` returns `progress_plan` and `my_review_ids`, the reviews that wait for the caller.
+
+### Changed
+- The dashboard opens as a list if you never chose a view. A stored choice stays.
+- The list is flat, with the category in the row. List and cards put projects with work in the last 7 days first, then late ones, then the rest by title.
+- The list shows the health reason in full and the work package counts in words. "Waiting" includes blocked items.
+- My work uses two columns of independent height on wide screens, without empty space between sections. Long lists show 7 rows and "Show all".
+- Project page: origin, repository, command, folder, tags and baseline are under Details.
+- Quieter rows in the tree: Edit and the menu show on hover, focus and touch; "0 docs" is gone; the baseline shows only after a date has moved. To add a document to an item without any, use the picker in the Context tab.
+
+Upgrade: `git fetch upstream && git merge upstream/main`, then `npm install`, `npm test`, `npm run check`, `npm run deploy`. No migration from v0.9.0.
+
 ## v0.9.0 — 2026-12-24 (my tasks: review, check-back dates, new dates)
 
 **Migration 0009: run `npm run backup`, then `npm run db:migrate:remote`, before `npm run deploy`.** Deployed without it, every new work package fails. One new MCP tool and new work package fields: reconnect MCP clients afterwards and reload open dashboard tabs. No breaking change.
