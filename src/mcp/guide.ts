@@ -41,7 +41,7 @@ const verification = `# Verification and human work
 - For a WP with verification other than none, setting status done (or logging progress 100) records your OAuth login's person as verified_by (verified_at now). Do this only when the user confirms they verified it.
 - Set status review when a person must check your result. review_check_md in the same call: what to look at and what is right; review_command: one line to copy. Only the reviewer ends it; progress logs keep it.
 - Never set verified_by to an agent, free text or anyone but your own login (refused). verified_at takes YYYY-MM-DD or an ISO timestamp, not in the future.
-- WPs with human=true are done off the computer (default for the categories the instance names; human=null follows the category). Log the progress the user reports and set them to done only when the user says so. Never mark them verified yourself.
+- WPs with human=true are done off the computer (default for the categories the instance names; human=null follows the category). Set human on every new project management WP or task: false when Claude does it. Log the progress the user reports and set them to done only when the user says so. Never mark them verified yourself.
 - Done WPs: a progress log on a done WP is refused (409 WP_DONE). For new work open a new sub-WP or task. log_progress with note=true records a remark on a done WP. Only a person in the dashboard can authorise a progress log on it.
 - Progress 100 on a todo WP marks it done; a todo WP whose progress rises above 0 becomes doing.
 - log_progress effort_pd adds person-days to the WP's actual effort; effort_actual_pd sets it directly.`;
