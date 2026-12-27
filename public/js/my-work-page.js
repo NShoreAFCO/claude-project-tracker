@@ -1,6 +1,6 @@
 // "My work" page (#/work): a strip of saved views, then either the sections (scope and project filter, my-work.js)
 // or one saved view's list (rendering shared with mydash.js), and a "Manage views" panel.
-import { h, clear } from "./dom.js";
+import { h, clear, claimView } from "./dom.js";
 import { t } from "./i18n.js";
 import { api } from "./api.js";
 import { myWorkSections, openedSection, restoreRowFocus, rowFocusPending } from "./my-work.js";
@@ -16,8 +16,7 @@ import {
 
 const SCOPES = ["assigned", "all"];
 
-let renderSeq = 0;
-// the project filter survives the redraw after a row action, not a new visit
+// the project filter survives the redraw after a write, not a new visit
 let lastProjectId = "";
 
 // "2": the default changed to "all", so a choice stored under the old key is not read
@@ -39,8 +38,6 @@ function saveScope(personId, scope) {
     // storage may be blocked; the choice then only lasts for this page view
   }
 }
-
-const onWorkRoute = () => String(globalThis.location?.hash ?? "#/work").startsWith("#/work");
 
 /** `#/work?view=<id>` -> the saved view id ("" for none). */
 export function viewIdFromHash(hash) {
@@ -78,10 +75,13 @@ function setViewInUrl(id) {
   }
 }
 
-/** Render the page into `main`. An answer that arrives after the route changed or a newer render started is dropped. */
-export async function renderMyWork(main, state) {
-  const seq = ++renderSeq;
-  const stale = () => seq !== renderSeq || !onWorkRoute();
+/**
+ * Render the page into `main`; an answer that arrives after another render took `main` over is dropped.
+ * `hash` is the address of this view, which differs from the address bar under an open project dialog.
+ * `redraw`: the page is on screen already and is drawn again after a write, so its project filter stays.
+ */
+export async function renderMyWork(main, state, { hash = globalThis.location?.hash, redraw = false } = {}) {
+  let current = claimView(main);
   clear(main, h("p", {}, t("loading")));
 
   let personId = null;
@@ -89,10 +89,10 @@ export async function renderMyWork(main, state) {
     const who = await api.whoami();
     personId = who?.person?.id ?? null;
   } catch (error) {
-    if (!stale()) clear(main, h("p.mydash-error", {}, t("mydLoadFailed", { error: error?.message || String(error) })));
+    if (current()) clear(main, h("p.mydash-error", {}, t("mydLoadFailed", { error: error?.message || String(error) })));
     return;
   }
-  if (stale()) return;
+  if (!current()) return;
 
   // Saved views live in the person's dashboard prefs; a caller without them just gets no strip entries.
   let prefs = normalisePrefs(null);
@@ -101,13 +101,13 @@ export async function renderMyWork(main, state) {
   } catch {
     // no prefs: the sections still work
   }
-  if (stale()) return;
+  if (!current()) return;
 
   const projects = state?.projects ?? [];
   let scope = loadScope(personId);
-  let projectId = rowFocusPending() ? lastProjectId : "";
+  let projectId = redraw || rowFocusPending() ? lastProjectId : "";
   lastProjectId = projectId;
-  let currentViewId = viewIdFromHash(globalThis.location?.hash);
+  let currentViewId = viewIdFromHash(hash);
   if (!prefs.views.some((v) => v.id === currentViewId)) currentViewId = "";
   // What "Save current view" stores: the open view's option and project, or the picks in the panel.
   const draft = { kind: "my_tasks", projectId: "" };
@@ -203,24 +203,24 @@ export async function renderMyWork(main, state) {
   }
 
   async function showContent() {
+    if (!current()) return; // a saved preference answered after the page was left or drawn again
     const view = currentView();
     if (view) await showView(view);
     else await showSections();
   }
 
   async function showView(view) {
-    const mySeq = ++renderSeq;
-    const droppedNow = () => mySeq !== renderSeq || !onWorkRoute();
+    const mine = (current = claimView(main));
     const kind = KINDS.includes(view.kind) ? view.kind : "my_tasks";
     const viewProject = kind === "active_projects" ? "" : view.project_id || "";
     const results = h("div.mydash-results", {}, h("p", {}, t("loading")));
     clear(content, kind === "active_projects" ? activeProjectsPicker(projects, prefs, persist) : null, results);
     try {
       const rows = await fetchViewRows(kind, viewProject, projects, prefs);
-      if (droppedNow()) return;
+      if (!mine()) return;
       clear(results, viewResults(kind, rows));
     } catch (error) {
-      if (!droppedNow()) clear(results, h("p.mydash-error", {}, t("mydLoadFailed", { error: error?.message || String(error) })));
+      if (mine()) clear(results, h("p.mydash-error", {}, t("mydLoadFailed", { error: error?.message || String(error) })));
     }
   }
 
@@ -256,8 +256,7 @@ export async function renderMyWork(main, state) {
   }
 
   async function load(host) {
-    const mySeq = ++renderSeq;
-    const droppedNow = () => mySeq !== renderSeq || !onWorkRoute();
+    const mine = (current = claimView(main));
     const assigned = scope === "assigned";
     const withProject = (params) => (projectId ? { ...params, project_id: projectId } : params);
     let data;
@@ -282,10 +281,10 @@ export async function renderMyWork(main, state) {
         recentError: recent.error,
       };
     } catch (error) {
-      if (!droppedNow()) clear(host, h("p.mydash-error", {}, t("mydLoadFailed", { error: error?.message || String(error) })));
+      if (mine()) clear(host, h("p.mydash-error", {}, t("mydLoadFailed", { error: error?.message || String(error) })));
       return;
     }
-    if (droppedNow()) return;
+    if (!mine()) return;
     const today = new Date().toISOString().slice(0, 10);
     clear(host, myWorkSections(data, { today, opened: openedSection() }));
     restoreRowFocus(host, content.querySelector("h2"));

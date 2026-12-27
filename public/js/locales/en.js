@@ -953,6 +953,7 @@ export default {
     finished: "Finished lately",
     nothingWaiting: "Nothing waiting on you",
     more: "+{n} more",
+    less: "Show less",
     gate: "Gate: {name}",
     tag: { check: "check", ask: "ask again" },
   },

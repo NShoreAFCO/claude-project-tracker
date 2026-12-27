@@ -2,7 +2,7 @@
 import { t, fmtDateTime } from "./i18n.js";
 import { api } from "./api.js";
 import { can } from "./access.js";
-import { h, clear, toast, toastError, confirmDialog } from "./dom.js";
+import { h, clear, claimView, toast, toastError, confirmDialog } from "./dom.js";
 import { changed } from "./forms.js";
 
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -29,8 +29,10 @@ async function purge(item) {
 }
 
 export async function renderTrash(main) {
+  const current = claimView(main);
   clear(main, h("h2", t("trashTitle")), h("p", t("loading")));
   const items = await api.trash();
+  if (!current()) return;
   // Restore and purge are admin actions (spec §4.2); the buttons are shown to admins only.
   const canRestore = can("restore");
   const canPurge = can("purge");

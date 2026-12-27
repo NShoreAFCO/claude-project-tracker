@@ -185,7 +185,7 @@ describe("statusPanel", () => {
     expect(col(panel, "waiting").textContent).toContain("Nothing waiting on you");
   });
 
-  it("shows 4 entries and unfolds the rest in place, keeping that over renders", () => {
+  it("shows 4 entries, unfolds and folds the rest in place, keeping that over renders", () => {
     const d = detail([1, 2, 3, 4, 5, 6].map((n) => wp(String(n), "doing")));
     const more = new Set<string>();
     const panel: FEl = statusPanel(d, { me, today, onJump: () => {}, more });
@@ -193,12 +193,17 @@ describe("statusPanel", () => {
     const button = col(panel, "now").querySelector("button.sp-more")!;
     expect(shown(panel)).toBe(4);
     expect(button.textContent).toBe("+2 more");
-    (button as any).remove = () => {};
+    expect(button.getAttribute("aria-expanded")).toBe("false");
     dispatch(doc, button, "click");
     expect(shown(panel)).toBe(6);
+    expect(button.textContent).toBe("Show less");
+    expect(button.getAttribute("aria-expanded")).toBe("true");
     const again: FEl = statusPanel(d, { me, today, onJump: () => {}, more });
     expect(shown(again)).toBe(6);
-    expect(again.querySelector("button.sp-more")).toBeNull();
+    dispatch(doc, again.querySelector("button.sp-more")!, "click");
+    expect(shown(again)).toBe(4);
+    expect(again.querySelector("button.sp-more")!.textContent).toBe("+2 more");
+    expect(more.size).toBe(0);
   });
 
   it("an entry calls the jump with its kind and id", () => {
