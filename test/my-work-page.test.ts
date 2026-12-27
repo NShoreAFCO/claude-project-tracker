@@ -20,6 +20,8 @@ const reschedule = vi.hoisted(() => ({ rescheduleDialog: vi.fn() }));
 vi.mock("../public/js/reschedule-dialog.js", () => reschedule);
 // @ts-expect-error plain browser module without types
 import { renderMyWork, legacyWorkHash, viewIdFromHash } from "../public/js/my-work-page.js";
+// @ts-expect-error plain browser module without types
+import { claimView } from "../public/js/dom.js";
 
 const g = globalThis as any;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -112,12 +114,12 @@ describe("renderMyWork", () => {
     expect(api.myWps).toHaveBeenLastCalledWith({ assigned_only: 1 });
   });
 
-  it("drops an answer that arrives after the route changed", async () => {
+  it("drops an answer that arrives after another view took the page over", async () => {
     let release: (v: unknown[]) => void = () => {};
     api.myWps.mockReturnValue(new Promise((resolve) => (release = resolve)));
     const pending = renderMyWork(main, { projects: [] });
     await tick();
-    g.location.hash = "#/gantt";
+    claimView(main);
     release([{ id: "w", project_id: "x", project_title: "X", code: "A", title: "T", status: "doing", end_date: "2000-01-01" }]);
     await pending;
     expect(main.querySelectorAll("section.mw-section")).toHaveLength(0);

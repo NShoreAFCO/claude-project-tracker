@@ -77,25 +77,24 @@ function entryNode(item, onJump) {
 
 /** One column; `more` remembers which columns are unfolded across renders. */
 function column(key, items, onJump, more) {
-  const rows = items.map((item, i) => h("li", { hidden: i >= LIMIT && !more.has(key) }, entryNode(item, onJump)));
+  const rows = items.map((item) => h("li", entryNode(item, onJump)));
   let toggle = null;
-  if (items.length > LIMIT && !more.has(key)) {
-    toggle = h(
-      "button.btn.small.ghost.sp-more",
-      {
-        type: "button",
-        on: {
-          click: () => {
-            more.add(key);
-            for (const row of rows) row.hidden = false;
-            rows[LIMIT].querySelector("button")?.focus(); // this button goes away
-            toggle.remove();
-          },
-        },
-      },
-      t("statusPanel.more", { n: items.length - LIMIT }),
-    );
+  const sync = () => {
+    const open = more.has(key);
+    rows.forEach((row, i) => (row.hidden = i >= LIMIT && !open));
+    if (!toggle) return;
+    toggle.textContent = open ? t("statusPanel.less") : t("statusPanel.more", { n: items.length - LIMIT });
+    toggle.setAttribute("aria-expanded", String(open));
+  };
+  if (items.length > LIMIT) {
+    // the button stays in place, so the keyboard focus stays on it
+    const flip = () => {
+      if (!more.delete(key)) more.add(key);
+      sync();
+    };
+    toggle = h("button.btn.small.ghost.sp-more", { type: "button", on: { click: flip } });
   }
+  sync();
   const empty = key === "waiting" ? t("statusPanel.nothingWaiting") : t("none");
   return h(
     `section.sp-col.sp-${key}`,

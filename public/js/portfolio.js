@@ -1,6 +1,6 @@
 import { t, fmtDate } from "./i18n.js";
 import { api } from "./api.js";
-import { h, clear, statusChip, progressBar, personBadge, toastError } from "./dom.js";
+import { h, clear, statusChip, progressBar, personBadge, toastError, claimView } from "./dom.js";
 import { openProject } from "./project.js";
 import { sortWpRows } from "./order.js";
 import { lateness, lateChip } from "./lateness.js";
@@ -203,21 +203,19 @@ export function utcDateString(date = new Date()) {
   return date.toISOString().slice(0, 10);
 }
 
-let renderSeq = 0;
-
-/** Fetch rows for `view` and swap them in below its toolbar; a response that arrives after the route changed is dropped. */
+/** Fetch rows for `view` and swap them in below its toolbar; a response that arrives after another render took `main` over is dropped. */
 async function renderList(main, view, makeToolbar, fetchRows, emptyKey, showStart, group = null) {
-  const seq = ++renderSeq;
+  const current = claimView(main);
   const hasToolbar = main.firstElementChild?.dataset?.view === view;
   if (!hasToolbar) clear(main, h("p", {}, t("loading")));
   let rows;
   try {
     rows = await fetchRows();
   } catch (error) {
-    if (seq === renderSeq) toastError(error);
+    if (current()) toastError(error);
     return;
   }
-  if (seq !== renderSeq || !location.hash.startsWith(`#/${view}`)) return;
+  if (!current()) return;
   const toolbar = hasToolbar ? main.firstElementChild : makeToolbar();
   toolbar.dataset.view = view;
   clear(main, toolbar, rows.length === 0 ? h("p.empty", {}, t(emptyKey)) : wpTable(rows, showStart, group ? group(rows) : null));

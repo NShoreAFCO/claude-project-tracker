@@ -2,7 +2,7 @@
 import { can, getMe, POLICY } from "./access.js";
 import { listView } from "./list-view.js";
 import { t, fmtDate, fmtDateTime, STRINGS } from "./i18n.js";
-import { h, clear, statusChip, progressBar, personBadge, ageDays } from "./dom.js";
+import { h, clear, claimView, statusChip, progressBar, personBadge, ageDays } from "./dom.js";
 import { openProject } from "./project.js";
 import { projectForm } from "./forms.js";
 import { basisLabel, riskChip, staleChip } from "./progress-view.js";
@@ -338,6 +338,7 @@ function categoryBlocks(shown, persons, filter, all = shown, blockedIds = null) 
  * popover when the key belongs to it), so keyboard users keep their place.
  */
 export function renderGrid(main, state, restore = null) {
+  claimView(main);
   const { filter } = state;
   disposePop?.();
   disposePop = null;

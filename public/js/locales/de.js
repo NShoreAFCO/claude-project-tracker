@@ -966,6 +966,7 @@ export default {
     finished: "Kürzlich erledigt",
     nothingWaiting: "Nichts wartet auf Sie",
     more: "+{n} weitere",
+    less: "Weniger anzeigen",
     gate: "Gate: {name}",
     tag: { check: "prüfen", ask: "nachfragen" },
   },

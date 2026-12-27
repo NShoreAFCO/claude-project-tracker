@@ -3,7 +3,7 @@
 import { t, AVAILABLE, setLocale, rememberLocale } from "./i18n.js";
 import { api } from "./api.js";
 import { can, getMe, loadMe, ROLES, POLICY } from "./access.js";
-import { h, clear, formDialog, saveWithConflict, toast, toastError, menuButton, personBadge } from "./dom.js";
+import { h, clear, claimView, formDialog, saveWithConflict, toast, toastError, menuButton, personBadge } from "./dom.js";
 import { changed, deleteEntity } from "./forms.js";
 
 /** Create (existing = null) or edit a person. canAdmin: may set access role and a user's email. */
@@ -110,7 +110,6 @@ function initialsOf(p) {
 
 /** The filter last shown; used when the view is redrawn under an open dialog, whose hash is not the view's. */
 let lastProject = "";
-let renderSeq = 0;
 const onPeopleHash = (hash) => /^#\/people(\?|$)/.test(hash);
 
 export const peopleHash = (projectId) => (projectId ? `#/people?project=${encodeURIComponent(projectId)}` : "#/people");
@@ -140,13 +139,13 @@ async function loadPeople(projectId) {
 }
 
 export async function renderPeople(main) {
-  const seq = ++renderSeq;
+  const current = claimView(main);
   clear(main, h("h2", t("peopleTitle")), h("p", t("loading")));
   const [{ projectId, persons }, projects] = await Promise.all([
     loadPeople(peopleProject(globalThis.location?.hash ?? "")),
     api.projects().catch(() => []),
   ]);
-  if (seq !== renderSeq) return; // a newer render (the filter changed again) draws the view
+  if (!current()) return; // a newer render (the filter changed again, another view) draws the page
   lastProject = projectId;
   const projectSelect = h(
     "select.people-project",

@@ -35,6 +35,19 @@ function append(el, children) {
   }
 }
 
+const viewTokens = new WeakMap();
+
+/**
+ * A view that is about to draw into `main` takes it over and gets back a check: true until any view (the same one
+ * again included) takes it over. An answer that arrives later must not draw. The address says nothing about this:
+ * under an open project dialog it is `#/p/<id>`, and closing the dialog does not draw the view again.
+ */
+export const claimView = (main) => {
+  const token = {};
+  viewTokens.set(main, token);
+  return () => viewTokens.get(main) === token;
+};
+
 export const clear = (el, ...children) => {
   el.replaceChildren();
   append(el, children);

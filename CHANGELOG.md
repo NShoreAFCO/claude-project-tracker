@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.10.1 — 2026-12-27 (views stay current under an open project)
+
+No migration when you come from v0.9.0 or later (from an older version, follow the v0.9.0 notes first: migration 0009). Deploy only. Reload open dashboard tabs afterwards. No breaking change.
+
+### Fixed
+- My work and Deadlines no longer stay on "Loading ..." when you save something in a project opened from there. They show the current rows when you close the project.
+- After such a save, My work keeps its project filter and the open saved view, the Gantt its project filter and switches, and the inbox its tab.
+- An answer that arrives after you have moved on to another view no longer draws over it.
+- Project page: a list in the status panel that was unfolded with "+n more" can be folded again with "Show less".
+
+### Changed
+- MCP guide (`get_guide`): agents set `human` on every new project management item, `false` when Claude does the work.
+
+Upgrade: `git fetch upstream && git merge upstream/main`, then `npm install`, `npm test`, `npm run check`, `npm run deploy`. No migration from v0.9.0.
+
 ## v0.10.0 — 2026-12-26 (where the project stands)
 
 No migration when you come from v0.9.0 (from an older version, follow the v0.9.0 notes first: migration 0009). Deploy only. MCP unchanged. Reload open dashboard tabs afterwards. No breaking change.

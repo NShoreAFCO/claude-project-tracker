@@ -4,7 +4,7 @@ import { t, setLocale } from "./i18n.js";
 import { loadMe, getVersion, POLICY } from "./access.js";
 import { renderUserBar } from "./userbar.js";
 import { api } from "./api.js";
-import { h, clear, toastError } from "./dom.js";
+import { h, clear, claimView, toastError } from "./dom.js";
 import { renderGrid, applyGridQuery } from "./grid.js";
 import { renderGantt } from "./gantt.js";
 import { renderUpcoming, loadSummary } from "./portfolio.js";
@@ -48,7 +48,7 @@ export async function loadProjects() {
 export async function refresh() {
   try {
     await loadProjects();
-    await renderView();
+    await renderView({ redraw: true });
     updateInboxCount();
   } catch (e) {
     toastError(e);
@@ -135,8 +135,10 @@ function searchHitLink(hit) {
 }
 
 async function renderSearchResults(q) {
+  const current = claimView(main);
   clear(main, h("h2", t("searchResults", { q })), h("p", t("loading")));
   const hits = await api.search(q);
+  if (!current()) return;
   const list = h("ul.timeline");
   for (const hit of hits) {
     const label = { project: t("ownerKind.project"), workpackage: t("ownerKind.workpackage"), milestone: t("milestone"), context_doc: t("tabContext") }[hit.kind];
@@ -145,18 +147,20 @@ async function renderSearchResults(q) {
   clear(main, h("h2", t("searchResults", { q })), hits.length ? list : h("p.empty", t("searchNone")));
 }
 
-async function renderView() {
+/** `redraw`: the same view again after a write; filters that are not in the address stay. */
+async function renderView({ redraw = false } = {}) {
   // under an open project dialog the hash is #/p/<id>: redraw the view the dialog closes back to
-  const { parts, params } = parseHash(viewHashFor(location.hash));
+  const hash = viewHashFor(location.hash);
+  const { parts, params } = parseHash(hash);
   const view = ["gantt", "inbox", "search", "people", "trash", "upcoming", "work"].includes(parts[0]) ? parts[0] : "grid";
   state.view = view;
   renderNav();
   if (view === "people") await renderPeople(main, state);
   else if (view === "trash") await renderTrash(main, state);
   else if (view === "upcoming") await renderUpcoming(main);
-  else if (view === "work") await renderMyWork(main, state);
-  else if (view === "gantt") await renderGantt(main, state);
-  else if (view === "inbox") await renderInbox(main, state);
+  else if (view === "work") await renderMyWork(main, state, { hash, redraw });
+  else if (view === "gantt") await renderGantt(main, state, redraw, hash);
+  else if (view === "inbox") await renderInbox(main, state, hash);
   else if (view === "search") await renderSearchResults(params.get("q") || "");
   else {
     applyGridQuery(state.filter, params);

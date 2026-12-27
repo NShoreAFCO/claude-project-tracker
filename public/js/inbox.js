@@ -3,7 +3,7 @@
 import { t, fmtDateTime } from "./i18n.js";
 import { can } from "./access.js";
 import { api } from "./api.js";
-import { h, clear, toast, toastError, openModal, confirmDialog } from "./dom.js";
+import { h, clear, claimView, toast, toastError, openModal, confirmDialog } from "./dom.js";
 import { changed } from "./forms.js";
 
 const LIST_LIMIT = 500; // the server maximum
@@ -74,9 +74,9 @@ const chunk = (ids) => {
   return out;
 };
 
-/** Current tab from the hash query (#/inbox?state=dismissed). */
-function currentState() {
-  const q = (globalThis.location?.hash || "").split("?")[1] || "";
+/** The tab named by the view's address (#/inbox?state=dismissed). */
+function tabFromHash(hash) {
+  const q = (hash || "").split("?")[1] || "";
   return new URLSearchParams(q).get("state") === "dismissed" ? "dismissed" : "open";
 }
 
@@ -192,9 +192,11 @@ function rulesSection(rules) {
   );
 }
 
-export async function renderInbox(main, state) {
+/** `hash` is the address of this view, which differs from the address bar under an open project dialog. */
+export async function renderInbox(main, state, hash = globalThis.location?.hash) {
+  const current = claimView(main);
   clear(main, h("h2", t("inboxTitle")), h("p", t("loading")));
-  const tab = currentState();
+  const tab = tabFromHash(hash);
   const editor = can("write");
   let events;
   let openCount;
@@ -206,9 +208,10 @@ export async function renderInbox(main, state) {
       editor ? api.inboxRules().catch(() => null) : [],
     ]);
   } catch (e) {
-    toastError(e);
+    if (current()) toastError(e);
     return;
   }
+  if (!current()) return;
   const capped = events.length >= LIST_LIMIT;
   const selected = new Set();
 

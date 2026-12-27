@@ -2,7 +2,7 @@
 import { t, fmtDate, fmtPct, fmtMonth, fmtDayMonth } from "./i18n.js";
 import { lateness } from "./lateness.js";
 import { api } from "./api.js";
-import { h, clear, statusChip, toastError } from "./dom.js";
+import { h, clear, claimView, statusChip, toastError } from "./dom.js";
 import { openProject } from "./project.js";
 import { catVar, catDot } from "./categories.js";
 import { HEALTH_ORDER } from "./health.js";
@@ -34,8 +34,8 @@ let showDeps = true;
 let showBaseline = false;
 let showCritical = false;
 
-/** Query of the current hash route (#/gantt?project=<id>): the project filter lives in the URL. */
-const hashParams = () => new URLSearchParams(location.hash.split("?")[1] || "");
+/** Query of the view's address (#/gantt?project=<id>): the project filter lives in the URL. */
+const hashParams = (hash) => new URLSearchParams(hash.split("?")[1] || "");
 
 /** Writes project, sub, done and dropped back into the hash (defaults omitted). */
 const writeHash = () => {
@@ -80,8 +80,10 @@ function withoutDropped(detail) {
   return { ...detail, workpackages, milestones };
 }
 
-export async function renderGantt(main, state, keep = false) {
-  const params = hashParams();
+/** `hash` is the address of this view, which differs from the address bar under an open project dialog. */
+export async function renderGantt(main, state, keep = false, hash = location.hash) {
+  const current = claimView(main);
+  const params = hashParams(hash);
   const wanted = params.get("project") || "";
   selected = state.projects.some((p) => p.id === wanted) ? wanted : "";
   showSub = params.get("sub") === "1";
@@ -101,9 +103,10 @@ export async function renderGantt(main, state, keep = false) {
   try {
     detailsBy = await Promise.all(projects.map(async (p) => [p, await api.project(p.id)]));
   } catch (e) {
-    toastError(e);
+    if (current()) toastError(e);
     return;
   }
+  if (!current()) return;
 
   const picker = h(
     "select",
