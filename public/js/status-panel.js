@@ -52,9 +52,9 @@ export function statusColumns(detail, { me, today }) {
   return {
     now: leaves.filter((w) => w.status === "doing").sort(byDate("end_date")).map((w) => entry("wp", w)),
     waiting: [
-      ...reviews.map((w) => entry("wp", w, { tag: "check" })),
-      ...gates.map((m) => entry("ms", m, { gate: true, date: m.due_date })),
-      ...ask.map((w) => entry("wp", w, { tag: "ask" })),
+      ...reviews.map((w) => entry("wp", w, { act: "check" })),
+      ...gates.map((m) => entry("ms", m, { gate: true, date: m.due_date, act: "decide" })),
+      ...ask.map((w) => entry("wp", w, { act: "ask" })),
     ],
     next: leaves.filter((w) => w.status === "todo" && !w.locked).sort(byDate("start_date")).map((w) => entry("wp", w)),
     finished: leaves
@@ -64,20 +64,37 @@ export function statusColumns(detail, { me, today }) {
   };
 }
 
-function entryNode(item, onJump) {
-  return h(
+const nameOf = (item) => (item.gate ? t("statusPanel.gate", { name: item.title }) : item.title);
+
+const jumpButton = (item, onJump) =>
+  h(
     "button.linkbtn.sp-entry",
     { type: "button", on: { click: () => onJump(item.kind, item.id) } },
     item.code ? [h("span.sp-code", item.code), " "] : null,
-    item.gate ? t("statusPanel.gate", { name: item.title }) : item.title,
-    item.date ? [" ", h("span.meta", fmtDate(item.date))] : null,
-    item.tag ? [" ", h("span.sp-tag", t(`statusPanel.tag.${item.tag}`))] : null,
+    nameOf(item),
+  );
+
+/** One row; what waits for the person also names the step: a button, or plain text when `actionFor` has none for it. */
+function rowNode(item, onJump, actionFor) {
+  if (!item.act) return h("li", jumpButton(item, onJump));
+  const label = t(`statusPanel.act.${item.act}`);
+  const run = actionFor(item);
+  return h(
+    "li",
+    h(
+      "span.sp-main",
+      jumpButton(item, onJump),
+      item.date ? [" ", h("span.meta", t("statusPanel.due", { date: fmtDate(item.date) }))] : null,
+    ),
+    run
+      ? h("button.linkbtn.sp-do", { type: "button", "aria-label": `${label}: ${item.code} ${nameOf(item)}`.replace(/  +/g, " "), on: { click: run } }, label)
+      : h("span.meta.sp-step", label),
   );
 }
 
 /** One column; `more` remembers which columns are unfolded across renders. */
-function column(key, items, onJump, more) {
-  const rows = items.map((item) => h("li", entryNode(item, onJump)));
+function column(key, items, onJump, more, actionFor) {
+  const rows = items.map((item) => rowNode(item, onJump, actionFor));
   let toggle = null;
   const sync = () => {
     const open = more.has(key);
@@ -98,25 +115,29 @@ function column(key, items, onJump, more) {
   const empty = key === "waiting" ? t("statusPanel.nothingWaiting") : t("none");
   return h(
     `section.sp-col.sp-${key}`,
-    h("h3", t(`statusPanel.${key}`)),
+    h("h3", t(`statusPanel.${key}`), key === "waiting" && items.length ? ` (${items.length})` : null),
     items.length ? h("ul", rows) : h("p.meta", empty),
     toggle,
   );
 }
 
-/** The panel: line 1 with health, full reason and progress; below it the four columns. */
-export function statusPanel(detail, { me, today, onJump, more = new Set() }) {
+/**
+ * The panel: line 1 with health, full reason and progress; below it the four boxes. `actionFor(item)` returns what the
+ * step of a waiting entry (`item.act`: check, decide, ask) does, or null when the person may not do it.
+ */
+export function statusPanel(detail, { me, today, onJump, more = new Set(), actionFor = () => null }) {
   const columns = statusColumns(detail, { me, today });
   const reason = (detail.health?.reasons || []).map(healthReasonText).filter(Boolean).join(" · ");
   return h(
     "section.status-panel",
-    { "aria-label": t("statusPanel.label") },
+    { class: columns.waiting.length ? "sp-active" : "", "aria-label": t("statusPanel.label") },
     h(
       "div.sp-head",
       healthChip(detail.health),
       reason ? h("span.sp-reason", reason) : null,
       progressBar(detail.progress, undefined, { plan: detail.progress_plan, basis: detail.project.progress_basis }),
     ),
-    h("div.sp-cols", ["now", "waiting", "next", "finished"].map((key) => column(key, columns[key], onJump, more))),
+    // your steps come first; only the wide layout shows Now before them (app.css)
+    h("div.sp-cols", ["waiting", "now", "next", "finished"].map((key) => column(key, columns[key], onJump, more, actionFor))),
   );
 }

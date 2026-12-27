@@ -955,7 +955,8 @@ export default {
     more: "+{n} more",
     less: "Show less",
     gate: "Gate: {name}",
-    tag: { check: "check", ask: "ask again" },
+    due: "due {date}",
+    act: { check: "Check", decide: "Decide", ask: "Ask again" },
   },
   // /status panel
 };

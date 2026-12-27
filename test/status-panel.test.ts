@@ -12,6 +12,9 @@ vi.mock("../public/js/access.js", async (orig) => ({
 }));
 vi.mock("../public/js/context.js", () => ({ renderContextPanel: vi.fn(), openDocViewer: vi.fn() }));
 vi.mock("../public/js/risks.js", () => ({ renderRisks: vi.fn() }));
+const dialogs = vi.hoisted(() => ({ decisionDialog: vi.fn(), rescheduleDialog: vi.fn() }));
+vi.mock("../public/js/gates-ui.js", async (orig) => ({ ...(await orig<object>()), decisionDialog: dialogs.decisionDialog }));
+vi.mock("../public/js/reschedule-dialog.js", () => ({ rescheduleDialog: dialogs.rescheduleDialog }));
 
 // @ts-expect-error plain browser module without types
 import { statusColumns, statusPanel } from "../public/js/status-panel.js";
@@ -216,9 +219,30 @@ describe("statusPanel", () => {
     const panel: FEl = statusPanel(d, { me, today, onJump });
     for (const b of panel.querySelectorAll("button.sp-entry")) dispatch(doc, b, "click");
     expect(onJump.mock.calls).toEqual([
-      ["wp", "id-1"],
       ["ms", "g1"],
+      ["wp", "id-1"],
     ]);
+  });
+
+  it("a waiting entry names its step: a button that runs it, or text when the person may not take it", () => {
+    const run = vi.fn();
+    const d = detail(
+      [wp("1", "review"), wp("2", "waiting", { waiting_until: today, effective_owner: mine })],
+      { my_review_ids: ["id-1"], milestones: [{ id: "g1", title: "Go", gate: true, decision_state: "pending", due_date: today }] },
+      { decision_maker: mine },
+    );
+    const panel: FEl = statusPanel(d, { me, today, onJump: () => {}, actionFor: (i: any) => (i.act === "ask" ? null : () => run(i.act, i.id)) });
+    const box = col(panel, "waiting");
+    expect(box.querySelector("h3")!.textContent).toBe("Waiting on you (3)");
+    expect(box.textContent).toContain("due 24 Dec 2026");
+    const buttons = box.querySelectorAll("button.sp-do");
+    expect(buttons.map((b) => [b.textContent, b.getAttribute("aria-label")])).toEqual([
+      ["Check", "Check: 1 T 1"],
+      ["Decide", "Decide: Gate: Go"],
+    ]);
+    expect(box.querySelector(".sp-step")!.textContent).toBe("Ask again");
+    for (const b of buttons) dispatch(doc, b, "click");
+    expect(run.mock.calls).toEqual([["check", "id-1"], ["decide", "g1"]]);
   });
 });
 
@@ -264,6 +288,50 @@ describe("status panel in the project dialog", () => {
     expect(doc.getElementById("dep-wp-id-1.1")).toBeNull();
     dispatch(doc, panel().querySelector("button.sp-entry")!, "click");
     expect(doc.getElementById("dep-wp-id-1.1")).not.toBeNull();
+  });
+
+  const step = (label: string) => panel().querySelectorAll("button.sp-do").find((b) => b.textContent === label)!;
+
+  it("Check opens the panel of the work package with its note", async () => {
+    const child = wp("1.1", "review", { reviewer: mine });
+    api.project.mockImplementation(async () => detail([wp("1", "doing", {}, [child])], { my_review_ids: ["id-1.1"] }));
+    await openProject("alpha", {});
+    (FEl.prototype as any).click = function (this: FEl) {
+      dispatch(doc, this, "click");
+    };
+    dispatch(doc, step("Check"), "click");
+    delete (FEl.prototype as any).click;
+    const open = doc.getElementById("wp-panel-id-1.1")!;
+    expect(open.hidden).toBe(false);
+    expect(open.textContent).toContain("To check");
+    expect(open.querySelector("button.row-mark-done")).not.toBeNull();
+  });
+
+  it("Decide and Ask again open their dialogs", async () => {
+    api.project.mockImplementation(async () =>
+      detail(
+        [wp("2", "waiting", { waiting_until: "2026-01-01", effective_owner: mine })],
+        { milestones: [{ id: "g1", title: "Budget", gate: true, decision_state: "pending" }] },
+        { decision_maker: mine },
+      ),
+    );
+    await openProject("alpha", {});
+    const sent = vi.fn();
+    (globalThis as any).window.dispatchEvent = sent;
+    dialogs.decisionDialog.mockResolvedValue(null);
+    dispatch(doc, step("Decide"), "click");
+    expect(dialogs.decisionDialog).toHaveBeenCalledWith({ project: expect.objectContaining({ id: "alpha" }), milestone: expect.objectContaining({ id: "g1" }) });
+
+    dialogs.rescheduleDialog.mockResolvedValue(null); // cancelled: nothing reloads
+    dispatch(doc, step("Ask again"), "click");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(dialogs.rescheduleDialog).toHaveBeenCalledWith("alpha", expect.objectContaining({ id: "id-2" }));
+    expect(sent).not.toHaveBeenCalled();
+
+    dialogs.rescheduleDialog.mockResolvedValue({ saved: true });
+    dispatch(doc, step("Ask again"), "click");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sent).toHaveBeenCalledTimes(1);
   });
 
   it("a tree row gets its work pip: a ring on the folded parent, a dot on the item", async () => {

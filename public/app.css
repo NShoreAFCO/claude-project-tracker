@@ -3503,12 +3503,18 @@ a.mw-link {
 .status-panel {
   container: status-panel / inline-size;
   margin-bottom: 0.8rem;
+  border: 1px solid var(--color-border);
+  border-top: 3px solid var(--color-primary);
+  border-radius: var(--radius);
+  overflow: hidden;
 }
 .sp-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem 0.8rem;
+  padding: 0.7rem 0.8rem 0.8rem;
+  background: var(--color-surface);
 }
 .sp-reason {
   flex: 1 1 220px;
@@ -3521,11 +3527,30 @@ a.mw-link {
 .sp-cols {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.8rem;
+  gap: 0.7rem;
+  padding: 0.7rem 0.8rem 0.8rem;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-tint);
+}
+.sp-active .sp-cols {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+.sp-col {
+  padding: 0.45rem 0.7rem 0.5rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+/* the wide layout reads Now, Waiting on you, Next, Finished lately */
+.sp-now {
+  order: -1;
 }
 .sp-col h3 {
-  margin: 0.8rem 0 0.3rem;
+  margin: 0 0 0.15rem;
   font-size: 1rem;
+}
+.sp-col p {
+  margin: 0;
 }
 .sp-col ul {
   list-style: none;
@@ -3542,22 +3567,52 @@ a.mw-link {
 .sp-code {
   font-family: monospace;
 }
-.sp-tag {
-  font-size: 0.8em;
-  border: 1px solid currentColor;
-  border-radius: 4px;
-  padding: 0 0.3em;
-  white-space: nowrap;
+.sp-active .sp-waiting {
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--color-text-strong) 20%, transparent);
+}
+.sp-active .sp-waiting h3 {
+  color: var(--color-primary-strong);
+}
+.sp-waiting li:not([hidden]) {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+.sp-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.sp-do {
+  flex: 0 0 auto;
+  min-height: 1.6rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--color-primary-strong);
+}
+.sp-step {
+  flex: 0 0 auto;
 }
 /* dialog under 900 px and under 560 px; the panel is 2rem narrower than the dialog */
 @container status-panel (max-width: 867px) {
-  .sp-cols {
+  .sp-cols,
+  .sp-active .sp-cols {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sp-now {
+    order: 0;
+  }
+  .sp-active .sp-waiting {
+    grid-column: 1 / -1;
   }
 }
 @container status-panel (max-width: 527px) {
-  .sp-cols {
+  .sp-cols,
+  .sp-active .sp-cols {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .sp-do {
+    min-height: 2.25rem;
+    margin-top: -0.3rem;
   }
 }
 /* /status panel */
