@@ -9,6 +9,7 @@ import { h, clear, openModal, statusChip, progressBar, copyText, toast, toastErr
 import { closureDialog } from "./closure.js";
 import { can, gate as roleGate, getMe } from "./access.js";
 import { statusPanel } from "./status-panel.js";
+import { rescheduleDialog } from "./reschedule-dialog.js";
 import { pipFor } from "./my-pip.js";
 import { renderMarkdown } from "./markdown.js";
 import { sortTreeByCode } from "./order.js";
@@ -17,6 +18,7 @@ import { healthChip } from "./health.js";
 import { projectLink, resolveTarget } from "./links.js";
 
 import {
+  changed,
   projectForm,
   wpForm,
   branchForm,
@@ -443,6 +445,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
   let renderSeq = 0;
   // task panel: after Edit or Mark complete from a panel the reload's render puts the focus back on that name
   let refocusWp = null;
+  let refocusSteps = false;
   function render() {
     closeTaskPanel(); // task panel: a render replaces the rows it points at
     const seq = ++renderSeq;
@@ -480,6 +483,9 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       const nameBtn = refocusWp && !typing ? document.getElementById(depTargetId("wp", refocusWp))?.querySelector("button.tw-name") : null;
       refocusWp = null;
       nameBtn?.focus();
+      // status panel: after a step taken there the reload's render puts the focus on what waits next
+      if (refocusSteps && !typing) m.body.querySelector(".sp-waiting button")?.focus();
+      refocusSteps = false;
       m.foot.append(
         ...[
           writeMenu(t("moreActions"), [
@@ -532,8 +538,11 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
     return [...nodes, ...unknown].flatMap((n, i) => [i ? ", " : null, n]);
   }
 
-  /** Unfolds the way to a work package or milestone, re-renders, then scrolls to it, focuses it and highlights it. */
-  function jumpTo(kind, targetId) {
+  /**
+   * Unfolds the way to a work package or milestone, re-renders, then scrolls to it, focuses it and highlights it.
+   * `open` also opens the panel of the work package; the scroll is instant then, as a panel closes while its name is out of view.
+   */
+  function jumpTo(kind, targetId, { open = false } = {}) {
     const domId = depTargetId(kind, targetId);
     const found = () => document.getElementById(domId);
     if (current.tab !== "overview") current = { tab: "overview", owner: null };
@@ -555,7 +564,26 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
       render();
       el = found();
     }
-    revealTarget(el, { reduceMotion: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches });
+    revealTarget(el, { reduceMotion: open || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches });
+    if (open) el?.querySelector("button.tw-name")?.click();
+  }
+
+  /** The step of an entry under "Waiting on you", or null when the person may not take it (statusPanel). */
+  function stepFor({ act, id: targetId }) {
+    if (act === "check") return () => jumpTo("wp", targetId, { open: true });
+    const after = (result) => {
+      if (result) refocusSteps = true;
+      return result;
+    };
+    if (act === "decide" && can("decide")) {
+      const milestone = detail.milestones.find((ms) => ms.id === targetId);
+      return () => decisionDialog({ project: detail.project, milestone }).then(after);
+    }
+    if (act === "ask" && can("write")) {
+      const w = flatten(detail.workpackages).find((x) => x.id === targetId);
+      return () => rescheduleDialog(id, w).then((result) => after(result) && changed(id));
+    }
+    return null;
   }
   // /dependency links
   function blockedAge(w) {
@@ -1031,7 +1059,7 @@ export async function openProject(id, { tab = "overview", owner = null, openDoc 
 
     return h(
       "div",
-      statusPanel(d, { me: getMe(), today, onJump: jumpTo, more: fold.more }),
+      statusPanel(d, { me: getMe(), today, onJump: jumpTo, more: fold.more, actionFor: stepFor }),
       h(
         "div.meta",
         basisLabel(p.progress_basis),

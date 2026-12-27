@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.11.0 — 2026-12-27 (your steps in the status panel)
+
+No migration when you come from v0.9.0 or later (from an older version, follow the v0.9.0 notes first: migration 0009). Deploy only. MCP unchanged. Reload open dashboard tabs afterwards. No breaking change.
+
+### Added
+- Project page: every entry under "Waiting on you" in the status panel has its next step as a link. "Check" opens the item's panel with the note on what to check, "Decide" opens the gate decision, "Ask again" opens the "New date" dialog. If you may not decide or edit, the step is plain text.
+
+### Changed
+- The status panel is one framed section with a coloured bar on top. Its four lists are boxes on a light ground, and "Waiting on you" stands out when something waits. Colours come from the theme.
+
+Upgrade: `git fetch upstream && git merge upstream/main`, then `npm install`, `npm test`, `npm run check`, `npm run deploy`. No migration from v0.9.0.
+
 ## v0.10.1 — 2026-12-27 (views stay current under an open project)
 
 No migration when you come from v0.9.0 or later (from an older version, follow the v0.9.0 notes first: migration 0009). Deploy only. Reload open dashboard tabs afterwards. No breaking change.

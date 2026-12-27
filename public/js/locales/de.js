@@ -968,7 +968,8 @@ export default {
     more: "+{n} weitere",
     less: "Weniger anzeigen",
     gate: "Gate: {name}",
-    tag: { check: "prüfen", ask: "nachfragen" },
+    due: "fällig {date}",
+    act: { check: "Prüfen", decide: "Entscheiden", ask: "Nachfragen" },
   },
   // /status panel
 };

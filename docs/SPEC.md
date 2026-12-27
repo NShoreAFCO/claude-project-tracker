@@ -534,11 +534,12 @@ Optional. It runs only when both `AUDIT_REPO` and `AUDIT_GITHUB_TOKEN` are set. 
 
 - **Panel.** The Overview opens with the health chip, all health reasons and the progress bar with plan mark, then four lists built from the loaded project detail (no extra request). The dialog heading shows the health chip only on the other tabs.
   - **Now:** work packages without sub-work packages in `doing`, by end date (none last), then code. Here and below, a work package whose sub-work packages are all dropped counts as one without any.
-  - **Waiting on you:** the reviews that "My work" lists for the person (the detail names them in `my_review_ids`, REST only), reached gates without a decision in an open project (not done or abandoned) when the person is the decision maker, and own items (`effective_owner.person_id`) in `waiting` with `waiting_until` today or earlier. Otherwise, or without a person: "Nothing waiting on you".
+  - **Waiting on you:** the reviews that "My work" lists for the person (the detail names them in `my_review_ids`, REST only), reached gates without a decision in an open project (not done or abandoned) when the person is the decision maker, and own items (`effective_owner.person_id`) in `waiting` with `waiting_until` today or earlier. The heading counts them, and each row names its step: **Check** jumps to the row and opens its panel with the check note, **Decide** opens the gate decision (right `decide`), **Ask again** opens "New date" (editor and above). Without the right the step is plain text. Otherwise, or without a person: "Nothing waiting on you".
   - **Next:** `todo` work packages without sub-work packages that are not locked, by start date (none last), then code.
   - **Finished lately:** work packages without sub-work packages done in the last 14 days (`actual_end`), newest first.
-  - Each list shows 4 entries and "+n more", which unfolds in place. An entry jumps to its row.
-  - Four columns; two when the dialog is narrower than 900 px, one below 560 px.
+  - Each list shows 4 entries and "+n more", which unfolds in place, and folds again with "Show less". The title of an entry jumps to its row.
+  - One frame with a bar in `--color-primary` on top: health and progress on `--color-surface`, the lists as boxes on `--color-tint`; "Waiting on you" is slightly raised and wider while it has entries.
+  - Four columns (Now, Waiting on you, Next, Finished lately); two when the dialog is narrower than 900 px, one below 560 px, both with "Waiting on you" first. It is also first in the document order.
 - **Work mark.** A tree row has a filled dot when it is work for the person (an open work package of theirs without sub-work packages other than dropped ones, or a review in `my_review_ids`), and a ring on a folded row with such work below it.
 - **Row actions.** Edit and the row menu show on hover, on focus and while the menu is open, and always on touch devices; the main action of a row is always shown.
 - **Baseline line.** A work package shows its baseline and slip only after a date has moved.
