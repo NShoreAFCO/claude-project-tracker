@@ -287,6 +287,11 @@ describe("myWorkSections", () => {
     );
   });
 
+  it("names the person and the client behind a recent change, or the client alone", () => {
+    const root = render({ recent: [recent(5, { actor: "mcp:Claude Code", person_name: "Jane Doe" }), recent(4)] });
+    expect(root.querySelectorAll("span.mw-person").map((s) => s.textContent)).toEqual(["Jane Doe · via Claude Code", "Actor 4"]);
+  });
+
   it("keeps only the 20 newest recent events and links them to their row, else the project", () => {
     const events = Array.from({ length: 25 }, (_, i) => recent(i + 1));
     expect(sectionOf(render({ recent: events }), "recent").querySelectorAll("li.mw-row")).toHaveLength(20);

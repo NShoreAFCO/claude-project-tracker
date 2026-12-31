@@ -8,6 +8,7 @@ import { changed } from "./forms.js";
 import { reviewNote, reviewCommand, reviewButtons } from "./review-ui.js";
 import { rescheduleDialog } from "./reschedule-dialog.js";
 import { waitingText } from "./task-panel.js";
+import { whoDid } from "./actor.js";
 
 export const SECTIONS = ["check", "decisions", "ask", "doNext", "stale", "later", "recent"];
 
@@ -252,7 +253,7 @@ const recentRow = (event) =>
     rowLink(
       recentHref(event),
       h("span.mw-date", fmtDateTime(event.ts)),
-      h("span.mw-person", event.person_name || event.actor),
+      h("span.mw-person", whoDid(event)),
       h("span.mw-project", event.project_title),
       event.wp_code ? h("span.mw-code", event.wp_code) : null,
       h("span.mw-summary", event.summary),

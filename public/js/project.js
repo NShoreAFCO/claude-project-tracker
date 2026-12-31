@@ -16,6 +16,7 @@ import { sortTreeByCode } from "./order.js";
 import { catChip } from "./categories.js";
 import { healthChip } from "./health.js";
 import { projectLink, resolveTarget } from "./links.js";
+import { whoDid } from "./actor.js";
 
 import {
   changed,
@@ -1213,7 +1214,7 @@ export function eventItem(e) {
     "li",
     { dataset: { id: String(e.id) } },
     h("time", { datetime: e.ts }, fmtDateTime(e.ts)),
-    h("div", h("span.who", e.actor), " · ", `${e.entity} ${e.action}`, e.summary ? h("div", e.summary) : null),
+    h("div", h("span.who", whoDid(e)), " · ", `${e.entity} ${e.action}`, e.summary ? h("div", e.summary) : null),
   );
 }
 

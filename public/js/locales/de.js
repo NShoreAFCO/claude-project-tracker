@@ -132,6 +132,7 @@ export default {
   addTokenCost: "Eintrag",
   timeline: "Verlauf",
   noEvents: "Keine Ereignisse.",
+  whoVia: "{person} · über {client}",
   moreEvents: "Ältere laden",
   logProgress: "Fortschritt protokollieren",
   copyResume: "claude --resume",
