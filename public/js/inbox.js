@@ -5,6 +5,7 @@ import { can } from "./access.js";
 import { api } from "./api.js";
 import { h, clear, claimView, toast, toastError, openModal, confirmDialog } from "./dom.js";
 import { changed } from "./forms.js";
+import { whoDid } from "./actor.js";
 
 const LIST_LIMIT = 500; // the server maximum
 const IDS_PER_CALL = 200; // the server maximum per dismiss/restore call
@@ -313,7 +314,7 @@ export async function renderInbox(main, state, hash = globalThis.location?.hash)
       "tr",
       editor ? h("td.sel", box) : null,
       h("td.inbox-when", fmtDateTime(e.ts)),
-      h("td.inbox-by", e.actor),
+      h("td.inbox-by", whoDid(e)),
       h("td.inbox-desc", h("strong", e.summary || `${e.entity} ${e.action}`), details(e)),
       h("td.inbox-act", cells),
     );

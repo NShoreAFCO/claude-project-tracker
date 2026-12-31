@@ -241,6 +241,15 @@ describe("viewer", () => {
   });
 });
 
+describe("who sent it", () => {
+  it("names the person before the client, and the hook alone without a person", async () => {
+    mocks.inbox.mockResolvedValue([{ ...hookEvent(9, "C:/work/demo/app"), actor: "mcp:Claude Code", person_name: "Jane Doe" }, hookEvent(8, "C:/work/demo/lib")]);
+    await render();
+    const by = main.querySelectorAll("td.inbox-by").map((td) => td.textContent);
+    expect(by).toEqual(['whoVia{"person":"Jane Doe","client":"Claude Code"}', "hook:claude-code"]);
+  });
+});
+
 describe("table layout hooks", () => {
   it("gives the description meta, the time, by and actions cells the classes the CSS targets, and the actions header text", async () => {
     await render();
