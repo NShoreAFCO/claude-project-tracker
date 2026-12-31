@@ -21,7 +21,7 @@ describe("whoDid", () => {
   it.each([
     ["an MCP client", { actor: "mcp:Claude Code", person_name: "Jane Doe" }, "Jane Doe · via Claude Code"],
     ["an MCP client without a name", { actor: "mcp:client", person_name: "Jane Doe" }, "Jane Doe · via MCP"],
-    ["the dashboard", { actor: "user:jane@example.test", person_name: "Jane Doe" }, "Jane Doe"],
+    ["the dashboard", { actor: "user:user@example.com", person_name: "Jane Doe" }, "Jane Doe"],
     ["the session hook on behalf of a person", { actor: "hook:claude-code", person_name: "Jane Doe" }, "Jane Doe · via hook:claude-code"],
     ["the session hook", { actor: "hook:claude-code", person_name: null }, "hook:claude-code"],
     ["the webhook", { actor: "webhook:github", person_name: null }, "webhook:github"],
