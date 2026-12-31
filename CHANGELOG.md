@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.11.1 — 2026-12-31 (who did it)
+
+No migration when you come from v0.9.0 or later (from an older version, follow the v0.9.0 notes first: migration 0009). Deploy only. MCP unchanged. Reload open dashboard tabs afterwards. No breaking change.
+
+### Changed
+- The project history, the inbox and "Recently changed" in My work name the person first and the client second: "Jane Doe · via Claude Code". People who use the same MCP client can now be told apart, also in older entries that already have a person. Changes made in the dashboard show the person alone (#104, first part).
+- Entries without a person keep the technical name, and the session hook, the webhook and the system stay recognisable.
+
+### Good to know
+- The person is the login. A person and an agent that share one login show the same name; only the client differs.
+- Context documents, their revisions and the trash still show the client. That needs a migration and follows later (#104).
+
+Upgrade: `git fetch upstream && git merge upstream/main`, then `npm install`, `npm test`, `npm run check`, `npm run deploy`. No migration from v0.9.0.
+
 ## v0.11.0 — 2026-12-27 (your steps in the status panel)
 
 No migration when you come from v0.9.0 or later (from an older version, follow the v0.9.0 notes first: migration 0009). Deploy only. MCP unchanged. Reload open dashboard tabs afterwards. No breaking change.
