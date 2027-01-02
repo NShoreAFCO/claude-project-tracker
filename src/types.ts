@@ -103,6 +103,7 @@ export interface ProjectRow {
   /** Soft delete (spec F10): set while the row is in the trash. */
   deleted_at?: string | null;
   deleted_by?: string | null;
+  deleted_by_person_id?: string | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -168,6 +169,7 @@ export interface WorkpackageRow {
   /** Soft delete (spec F10): set while the row is in the trash. */
   deleted_at?: string | null;
   deleted_by?: string | null;
+  deleted_by_person_id?: string | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -191,6 +193,7 @@ export interface MilestoneRow {
   /** Soft delete (spec F10): set while the row is in the trash. */
   deleted_at?: string | null;
   deleted_by?: string | null;
+  deleted_by_person_id?: string | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -265,13 +268,25 @@ export interface ContextDocRow {
   updated_at: string;
   created_by: string;
   updated_by: string;
+  /** The person behind created_by, updated_by, released_by and deleted_by, when known; null on older rows. */
+  created_by_person_id: string | null;
+  updated_by_person_id: string | null;
   /** Document control (spec F10): draft|released|obsolete; obsolete docs stay out of bundles by default. */
   status: ContextDocStatus;
   released_by: string | null;
+  released_by_person_id: string | null;
   released_at: string | null;
   /** Soft delete (spec F10): set while the row is in the trash. */
   deleted_at?: string | null;
   deleted_by?: string | null;
+  deleted_by_person_id?: string | null;
+}
+
+/** Current names of the persons behind a document, looked up when it is read; null without a person or once purged. */
+export interface DocPersonNames {
+  created_by_person_name: string | null;
+  updated_by_person_name: string | null;
+  released_by_person_name: string | null;
 }
 
 export interface ContextRevisionRow {
@@ -281,6 +296,7 @@ export interface ContextRevisionRow {
   content_md: string;
   changed_at: string;
   changed_by: string;
+  changed_by_person_id: string | null;
 }
 
 /** Who performed a write: mcp:<client>, user:<email>, hook:claude-code, webhook:github. */
@@ -316,6 +332,7 @@ export interface PersonRow {
   updated_at: string;
   deleted_at: string | null;
   deleted_by: string | null;
+  deleted_by_person_id?: string | null;
 }
 
 /** A person as shown next to an entity (owner chips, stakeholder lists). */

@@ -1,6 +1,7 @@
 import type { Caller, ContextDocRow, ContextDocStatus, ContextRevisionRow } from "../types";
 import { CONTEXT_DOC_MAX_BYTES, CONTEXT_OWNER_MAX_BYTES, CONTEXT_REVISIONS_KEPT } from "../types";
-import { resolveOwner, type DocMeta, type OwnerRef } from "./context-read";
+import { actorText, personNameById, personNameSql } from "./actor";
+import { SELECT_DOC, resolveOwner, type DocMeta, type DocRead, type OwnerRef } from "./context-read";
 import { deleteEntity } from "./entities";
 import {
   ConflictError,
@@ -22,7 +23,16 @@ const SOURCES: readonly Source[] = ["upload", "paste", "claude", "sync"];
 
 const kb = (n: number) => `${Math.round(n / 1024)} KB`;
 const label = (d: Pick<ContextDocRow, "owner_kind" | "owner_id" | "slug">) => `${d.owner_kind}:${d.owner_id}/${d.slug}`;
-const stripContent = ({ content_md: _c, deleted_at: _d, deleted_by: _b, ...meta }: ContextDocRow): DocMeta => meta;
+const stripContent = ({
+  content_md: _c,
+  deleted_at: _d,
+  deleted_by: _b,
+  deleted_by_person_id: _dp,
+  created_by_person_id: _cp,
+  updated_by_person_id: _up,
+  released_by_person_id: _rp,
+  ...meta
+}: DocRead): DocMeta => meta;
 const DOC_STATUSES: readonly ContextDocStatus[] = ["draft", "released", "obsolete"];
 
 function checkDocSize(bytes: number): void {
@@ -49,9 +59,9 @@ function checkOwnerSize(others: number, bytes: number): void {
 function revisionStmt(db: D1Database, docId: string, version: number, by: Caller): D1PreparedStatement {
   return db
     .prepare(
-      "INSERT INTO context_revision (doc_id, version, content_md, changed_at, changed_by) SELECT id, version, content_md, ?, ? FROM context_doc WHERE id = ? AND version = ?",
+      "INSERT INTO context_revision (doc_id, version, content_md, changed_at, changed_by, changed_by_person_id) SELECT id, version, content_md, ?, ?, ? FROM context_doc WHERE id = ? AND version = ?",
     )
-    .bind(now(), by.actor, docId, version);
+    .bind(now(), by.actor, by.personId, docId, version);
 }
 
 function pruneStmt(db: D1Database, docId: string): D1PreparedStatement {
@@ -62,8 +72,8 @@ function pruneStmt(db: D1Database, docId: string): D1PreparedStatement {
     .bind(docId, docId, CONTEXT_REVISIONS_KEPT);
 }
 
-async function getDoc(db: D1Database, id: string): Promise<ContextDocRow> {
-  const d = await db.prepare(`SELECT * FROM context_doc WHERE id = ? AND ${LIVE()}`).bind(id).first<ContextDocRow>();
+async function getDoc(db: D1Database, id: string): Promise<DocRead> {
+  const d = await db.prepare(`${SELECT_DOC} WHERE id = ? AND ${LIVE()}`).bind(id).first<DocRead>();
   if (!d) throw new NotFoundError(`context document ${id} not found`);
   return d;
 }
@@ -76,7 +86,7 @@ async function replaceContent(
   by: Caller,
   action: string,
   summarySuffix = "",
-): Promise<ContextDocRow> {
+): Promise<DocRead> {
   const bytes = utf8Bytes(patch.content_md);
   checkDocSize(bytes);
   checkOwnerSize(await ownerBytes(db, existing, existing.id), bytes);
@@ -85,7 +95,7 @@ async function replaceContent(
     revisionStmt(db, existing.id, existing.version, by),
     db
       .prepare(
-        "UPDATE context_doc SET content_md = ?, bytes = ?, title = ?, pinned = ?, sort = ?, source = ?, filename = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE id = ? AND version = ?",
+        "UPDATE context_doc SET content_md = ?, bytes = ?, title = ?, pinned = ?, sort = ?, source = ?, filename = ?, version = version + 1, updated_at = ?, updated_by = ?, updated_by_person_id = ? WHERE id = ? AND version = ?",
       )
       .bind(
         patch.content_md,
@@ -97,6 +107,7 @@ async function replaceContent(
         patch.filename === undefined ? existing.filename : patch.filename,
         ts,
         by.actor,
+        by.personId,
         existing.id,
         existing.version,
       ),
@@ -134,7 +145,7 @@ export async function writeContext(
     replace?: boolean;
   },
   by: Caller,
-): Promise<ContextDocRow> {
+): Promise<DocRead> {
   const title = args.title?.trim();
   if (!title) throw new ValidationError("title is required");
   if (typeof args.content_md !== "string") throw new ValidationError("content_md is required");
@@ -147,9 +158,9 @@ export async function writeContext(
   const base = slugify(args.slug || title);
   const find = (slug: string) =>
     db
-      .prepare(`SELECT * FROM context_doc WHERE owner_kind = ? AND owner_id = ? AND slug = ? AND ${LIVE()}`)
+      .prepare(`${SELECT_DOC} WHERE owner_kind = ? AND owner_id = ? AND slug = ? AND ${LIVE()}`)
       .bind(owner.owner_kind, owner.owner_id, slug)
-      .first<ContextDocRow>();
+      .first<DocRead>();
 
   let slug = base;
   let existing = await find(slug);
@@ -179,7 +190,7 @@ export async function writeContext(
   await db.batch([
     db
       .prepare(
-        "INSERT INTO context_doc (id, project_id, owner_kind, owner_id, title, slug, source, filename, content_md, pinned, sort, bytes, version, created_at, updated_at, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+        "INSERT INTO context_doc (id, project_id, owner_kind, owner_id, title, slug, source, filename, content_md, pinned, sort, bytes, version, created_at, updated_at, created_by, updated_by, created_by_person_id, updated_by_person_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)",
       )
       .bind(
         id,
@@ -198,6 +209,8 @@ export async function writeContext(
         ts,
         by.actor,
         by.actor,
+        by.personId,
+        by.personId,
       ),
     eventStmt(db, {
       by,
@@ -218,8 +231,10 @@ export async function writeContext(
  * appending to the same doc (e.g. slug 'handover') all survive. Creates the doc if missing.
  */
 const sectionHeading = (h?: string | null): string => (h?.trim() || "Update").replace(/\s+/g, " ");
-const sectionText = (heading: string, ts: string, actor: string, text: string): string =>
-  `\n\n## ${heading} (${ts}, ${actor})\n\n${text}\n`;
+const sectionText = (heading: string, ts: string, who: string, text: string): string =>
+  `\n\n## ${heading} (${ts}, ${who})\n\n${text}\n`;
+/** Who the heading of a new section names; the person's name is read once per call. */
+const sectionAuthor = async (db: D1Database, by: Caller): Promise<string> => actorText(by.actor, await personNameById(db, by.personId));
 
 /**
  * Pre-check of an appendContext on (owner, slug) before the other writes of the same call: the owner lives in
@@ -236,7 +251,7 @@ export async function checkAppendFits(
   if (info.project_id !== projectId) throw new NotFoundError(`${ref.owner_kind} ${ref.owner_id} not found in project ${projectId}`);
   const text = args.text?.trim();
   if (!text) throw new ValidationError("text is required");
-  const add = utf8Bytes(sectionText(sectionHeading(args.heading), now(), by.actor, text));
+  const add = utf8Bytes(sectionText(sectionHeading(args.heading), now(), await sectionAuthor(db, by), text));
   const doc = await db
     .prepare("SELECT bytes FROM context_doc WHERE owner_kind = ? AND owner_id = ? AND slug = ? AND deleted_at IS NULL")
     .bind(ref.owner_kind, ref.owner_id, slugify(ref.slug))
@@ -249,12 +264,12 @@ export async function appendContext(
   db: D1Database,
   args: ({ doc_id: string } | (OwnerRef & { slug: string })) & { text: string; heading?: string | null; title?: string | null },
   by: Caller,
-): Promise<ContextDocRow> {
+): Promise<DocRead> {
   const text = args.text?.trim();
   if (!text) throw new ValidationError("text is required");
   const ts = now();
   const heading = sectionHeading(args.heading);
-  const section = sectionText(heading, ts, by.actor, text);
+  const section = sectionText(heading, ts, await sectionAuthor(db, by), text);
   const add = utf8Bytes(section);
   checkDocSize(add);
 
@@ -282,9 +297,22 @@ export async function appendContext(
     pre.push(
       db
         .prepare(
-          "INSERT INTO context_doc (id, project_id, owner_kind, owner_id, title, slug, source, filename, content_md, pinned, sort, bytes, version, created_at, updated_at, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, 'claude', NULL, '', 0, 0, 0, 1, ?, ?, ?, ?) ON CONFLICT(owner_kind, owner_id, slug) DO NOTHING",
+          "INSERT INTO context_doc (id, project_id, owner_kind, owner_id, title, slug, source, filename, content_md, pinned, sort, bytes, version, created_at, updated_at, created_by, updated_by, created_by_person_id, updated_by_person_id) VALUES (?, ?, ?, ?, ?, ?, 'claude', NULL, '', 0, 0, 0, 1, ?, ?, ?, ?, ?, ?) ON CONFLICT(owner_kind, owner_id, slug) DO NOTHING",
         )
-        .bind(newId(), info.project_id, info.owner_kind, info.owner_id, args.title?.trim() || slug, slug, ts, ts, by.actor, by.actor),
+        .bind(
+          newId(),
+          info.project_id,
+          info.owner_kind,
+          info.owner_id,
+          args.title?.trim() || slug,
+          slug,
+          ts,
+          ts,
+          by.actor,
+          by.actor,
+          by.personId,
+          by.personId,
+        ),
     );
   }
 
@@ -296,14 +324,14 @@ export async function appendContext(
     ...pre,
     db
       .prepare(
-        `INSERT INTO context_revision (doc_id, version, content_md, changed_at, changed_by) SELECT id, version, content_md, ?, ? FROM context_doc WHERE ${guard} AND bytes > 0`,
+        `INSERT INTO context_revision (doc_id, version, content_md, changed_at, changed_by, changed_by_person_id) SELECT id, version, content_md, ?, ?, ? FROM context_doc WHERE ${guard} AND bytes > 0`,
       )
-      .bind(ts, by.actor, ...guardArgs),
+      .bind(ts, by.actor, by.personId, ...guardArgs),
     db
       .prepare(
-        `UPDATE context_doc SET content_md = content_md || ?, bytes = bytes + ?, version = version + 1, updated_at = ?, updated_by = ? WHERE ${guard}`,
+        `UPDATE context_doc SET content_md = content_md || ?, bytes = bytes + ?, version = version + 1, updated_at = ?, updated_by = ?, updated_by_person_id = ? WHERE ${guard}`,
       )
-      .bind(section, add, ts, by.actor, ...guardArgs),
+      .bind(section, add, ts, by.actor, by.personId, ...guardArgs),
     // Event only if the UPDATE above applied (changes() refers to the previous statement).
     db
       .prepare(
@@ -328,9 +356,9 @@ export async function appendContext(
   stmts.splice(pre.length + 3, 0, ...touchProject(db, by, owner.project_id, ts, false, true));
   const res = await db.batch(stmts);
   const doc = await db
-    .prepare(`SELECT * FROM context_doc WHERE ${keySql}`)
+    .prepare(`${SELECT_DOC} WHERE ${keySql}`)
     .bind(...keyArgs)
-    .first<ContextDocRow>();
+    .first<DocRead>();
   if (!doc) throw new NotFoundError("context document not found");
   if (!res[pre.length + 1].meta.changes) {
     throw new TooLargeError(
@@ -345,25 +373,27 @@ export async function deleteContext(db: D1Database, docId: string, by: Caller): 
   return deleteEntity(db, "context_doc", docId, by);
 }
 
+type RevisionMeta = Omit<ContextRevisionRow, "content_md" | "changed_by_person_id"> & { changed_by_person_name: string | null; bytes: number };
+
 export async function listRevisions(
   db: D1Database,
   docId: string,
-): Promise<Array<Omit<ContextRevisionRow, "content_md"> & { bytes: number }>> {
+): Promise<RevisionMeta[]> {
   await getDoc(db, docId);
   const { results } = await db
     .prepare(
-      "SELECT id, doc_id, version, changed_at, changed_by, length(CAST(content_md AS BLOB)) AS bytes FROM context_revision WHERE doc_id = ? ORDER BY id DESC",
+      `SELECT id, doc_id, version, changed_at, changed_by, ${personNameSql("context_revision.changed_by_person_id")} AS changed_by_person_name, length(CAST(content_md AS BLOB)) AS bytes FROM context_revision WHERE doc_id = ? ORDER BY id DESC`,
     )
     .bind(docId)
-    .all<Omit<ContextRevisionRow, "content_md"> & { bytes: number }>();
+    .all<RevisionMeta>();
   return results;
 }
 
-export async function getRevision(db: D1Database, revisionId: number): Promise<ContextRevisionRow> {
+export async function getRevision(db: D1Database, revisionId: number): Promise<ContextRevisionRow & { changed_by_person_name: string | null }> {
   const r = await db
-    .prepare(`SELECT r.* FROM context_revision r JOIN context_doc d ON d.id = r.doc_id AND ${LIVE("d")} WHERE r.id = ?`)
+    .prepare(`SELECT r.*, ${personNameSql("r.changed_by_person_id")} AS changed_by_person_name FROM context_revision r JOIN context_doc d ON d.id = r.doc_id AND ${LIVE("d")} WHERE r.id = ?`)
     .bind(revisionId)
-    .first<ContextRevisionRow>();
+    .first<ContextRevisionRow & { changed_by_person_name: string | null }>();
   if (!r) throw new NotFoundError(`revision ${revisionId} not found`);
   return r;
 }
@@ -374,7 +404,7 @@ export async function restoreRevision(
   revisionId: number,
   by: Caller,
   expectedVersion?: number,
-): Promise<ContextDocRow> {
+): Promise<DocRead> {
   const rev = await getRevision(db, revisionId);
   if (rev.doc_id !== docId) throw new ValidationError("revision does not belong to this document");
   const existing = await getDoc(db, docId);
@@ -385,14 +415,14 @@ export async function restoreRevision(
 
 /**
  * Title / pin / sort / document status only: no revision, no version bump. Becoming `released` stamps
- * released_by (the actor) and released_at; other status changes keep the last release stamp.
+ * released_by (the actor), the person behind it and released_at; other status changes keep the last release stamp.
  */
 export async function setContextMeta(
   db: D1Database,
   docId: string,
   patch: { title?: string; pinned?: boolean; sort?: number; status?: string },
   by: Caller,
-): Promise<ContextDocRow> {
+): Promise<DocRead> {
   const d = await getDoc(db, docId);
   if (patch.status !== undefined && !DOC_STATUSES.includes(patch.status as ContextDocStatus))
     throw new ValidationError(`status must be one of ${DOC_STATUSES.join("|")}`);
@@ -402,13 +432,14 @@ export async function setContextMeta(
   const status = (patch.status as ContextDocStatus | undefined) ?? d.status;
   const release = status === "released" && d.status !== "released";
   const releasedBy = release ? by.actor : d.released_by;
+  const releasedByPerson = release ? by.personId : d.released_by_person_id;
   const releasedAt = release ? now() : d.released_at;
   await db.batch([
     db
       .prepare(
-        `UPDATE context_doc SET title = ?, pinned = ?, sort = ?, status = ?, released_by = ?, released_at = ? WHERE id = ? AND ${LIVE()}`,
+        `UPDATE context_doc SET title = ?, pinned = ?, sort = ?, status = ?, released_by = ?, released_by_person_id = ?, released_at = ? WHERE id = ? AND ${LIVE()}`,
       )
-      .bind(title, pinned, sort, status, releasedBy, releasedAt, docId),
+      .bind(title, pinned, sort, status, releasedBy, releasedByPerson, releasedAt, docId),
     eventStmt(db, {
       by,
       project_id: d.project_id,

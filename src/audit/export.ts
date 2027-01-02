@@ -43,6 +43,8 @@ export function contextFile(d: ContextDocRow): string {
     `pinned: ${d.pinned ? "true" : "false"}`,
     `updated_at: ${d.updated_at}`,
     `updated_by: ${JSON.stringify(d.updated_by)}`,
+    // The id only: a name in Git would stay there for good.
+    ...(d.updated_by_person_id ? [`updated_by_person: ${d.updated_by_person_id}`] : []),
     "---",
     "",
   ];
@@ -74,13 +76,16 @@ export async function buildSnapshot(db: D1Database): Promise<string> {
     ),
     db.prepare("SELECT * FROM token_cost ORDER BY project_id, recorded_at, id"),
     db.prepare(
-      `SELECT id, project_id, owner_kind, owner_id, title, slug, source, filename, pinned, sort, bytes, version, status, released_by, released_at, created_at, updated_at, created_by, updated_by FROM context_doc WHERE ${LIVE()} ORDER BY project_id, owner_kind, owner_id, slug`,
+      `SELECT id, project_id, owner_kind, owner_id, title, slug, source, filename, pinned, sort, bytes, version, status, released_by, released_at, created_at, updated_at, created_by, updated_by, created_by_person_id, updated_by_person_id, released_by_person_id FROM context_doc WHERE ${LIVE()} ORDER BY project_id, owner_kind, owner_id, slug`,
     ),
     db.prepare(`SELECT * FROM milestone WHERE ${LIVE()} ORDER BY project_id, id`),
     db.prepare(
       `SELECT l.* FROM milestone_link l JOIN workpackage w ON w.id = l.workpackage_id AND ${LIVE("w")} ORDER BY l.milestone_id, l.role, l.workpackage_id`,
     ),
   ]);
+  /** Live rows were not deleted by anybody: the column stays out of the snapshot. */
+  const live = <T extends object>(rows: unknown[]): T[] =>
+    (rows as Array<T & { deleted_by_person_id?: unknown }>).map(({ deleted_by_person_id: _p, ...rest }) => rest as unknown as T);
   const group = <T extends { project_id: string }>(rows: T[]) => {
     const m = new Map<string, Omit<T, "project_id">[]>();
     for (const { project_id, ...rest } of rows) {
@@ -95,13 +100,13 @@ export async function buildSnapshot(db: D1Database): Promise<string> {
     (l.role === "requires" ? e.requires : e.unlocks).push(l.workpackage_id);
     links.set(l.milestone_id, e);
   }
-  const milestones = group((ms.results as MilestoneRow[]).map((m) => ({ ...m, ...(links.get(m.id) ?? { requires: [], unlocks: [] }) })));
-  const wps = group((w.results as WorkpackageRow[]).map(withoutCommand));
+  const milestones = group(live<MilestoneRow>(ms.results).map((m) => ({ ...m, ...(links.get(m.id) ?? { requires: [], unlocks: [] }) })));
+  const wps = group(live<WorkpackageRow>(w.results).map(withoutCommand));
   const branches = group(b.results as BranchRow[]);
   const scores = group(s.results as ScoreRow[]);
   const costs = group(t.results as TokenCostRow[]);
   const docs = group(c.results as Omit<ContextDocRow, "content_md">[]);
-  const projects = (p.results as ProjectRow[]).sort(byKey<ProjectRow>("id")).map((row) => ({
+  const projects = live<ProjectRow>(p.results).sort(byKey<ProjectRow>("id")).map((row) => ({
     ...row,
     tags: parseJson(row.tags),
     workpackages: (wps.get(row.id) ?? []).map((x) => ({ ...x, depends_on: parseJson((x as WorkpackageRow).depends_on) })),
@@ -128,6 +133,7 @@ const eventLine = (e: EventRow): string =>
     id: e.id,
     ts: e.ts,
     actor: e.actor,
+    person_id: e.person_id,
     project_id: e.project_id,
     entity: e.entity,
     entity_id: e.entity_id,

@@ -41,12 +41,18 @@ import { isAuditConfigured, runAuditExport } from "../audit/export";
 
 const MAX_JSON = 1024 * 1024;
 
+/**
+ * deleted_by_person_id is never sent: the rows read with SELECT * are live, where it is always null, and the trash gives the name.
+ * One place for all routes, so a new one cannot send it by accident.
+ */
+const withoutDeleter = (key: string, value: unknown): unknown => (key === "deleted_by_person_id" ? undefined : value);
+
 export function json(body: unknown, status = 200, headers?: HeadersInit): Response {
   const h = new Headers(headers);
   h.set("Content-Type", "application/json; charset=utf-8");
   h.set("Cache-Control", "no-store");
   h.set("X-Content-Type-Options", "nosniff");
-  return new Response(JSON.stringify(body), { status, headers: h });
+  return new Response(JSON.stringify(body, withoutDeleter), { status, headers: h });
 }
 
 /** Typed data-layer errors → HTTP; anything else → 500 without details. `by`: a 409's `current` row leaves out what the caller may not see. */

@@ -1,7 +1,7 @@
 /**
  * Soft delete, trash, restore and purge (spec F10).
  *
- * Deleting moves an item to the trash: it gets `deleted_at` / `deleted_by`, and every read leaves it out
+ * Deleting moves an item to the trash: it gets `deleted_at` / `deleted_by` / `deleted_by_person_id`, and every read leaves it out
  * (see LIVE in util.ts). Children follow their parent with the same `deleted_at`: a project takes its WPs,
  * milestones and context docs (of all owners in it); a WP takes its sub-WPs, the milestones attached to any
  * of them and the docs they own. Restore clears exactly the rows carrying that `deleted_at`, so an item
@@ -10,6 +10,7 @@
  */
 import type { Caller, WorkpackageRow } from "../types";
 import { POLICY } from "../policy";
+import { personNameSql } from "./actor";
 import { isAgent } from "../auth/caller";
 import { requireAction } from "../auth/permissions";
 import { withoutCommand } from "./internal";
@@ -34,6 +35,8 @@ export type TrashItem = {
   project_id: string | null;
   deleted_at: string;
   deleted_by: string;
+  /** Current name of the person who deleted it; null when none is stored or the person was purged. */
+  deleted_by_person_name: string | null;
   /** Persons only: the access role they had (a deleted user needs an admin to be restored). */
   access_role?: string | null;
   children: number;
@@ -67,6 +70,9 @@ const DOC_COLS = [
   "updated_at",
   "created_by",
   "updated_by",
+  "created_by_person_id",
+  "updated_by_person_id",
+  "released_by_person_id",
 ] as const;
 
 const total = (c: Children): number => c.workpackages.length + c.milestones.length + c.context_docs.length + c.risks.length;
@@ -104,7 +110,7 @@ function payloadDiff(kind: EntityKind, r: Row): Diff {
   const redacted = kind === "person" ? REDACTED_FIELDS : kind === "workpackage" ? ["review_command"] : [];
   const d: Diff = {};
   for (const [k, v] of Object.entries(r)) {
-    if (k === "deleted_at" || k === "deleted_by") continue;
+    if (k === "deleted_at" || k === "deleted_by" || k === "deleted_by_person_id") continue;
     d[k] = [redacted.includes(k) && v !== null ? "[redacted]" : v, null];
   }
   return d;
@@ -182,13 +188,27 @@ async function collectChildren(db: D1Database, kind: EntityKind, r: Row, mode: M
   return out;
 }
 
+/** Columns per json_object call: D1 takes at most 32 arguments per SQL function, two for each column. */
+const DOC_COLS_PER_CALL = 16;
+/**
+ * SQL for a context_doc row as an event diff, {column: [value, null]}. Each json_object holds some of the columns; json_patch joins
+ * them in order. It would drop a key whose value is null, but every value here is an array, which it copies unchanged, nulls included.
+ */
+export const docPayloadSql = (): string => {
+  const parts: string[] = [];
+  for (let i = 0; i < DOC_COLS.length; i += DOC_COLS_PER_CALL) {
+    const cols = DOC_COLS.slice(i, i + DOC_COLS_PER_CALL);
+    parts.push(`json_object(${cols.map((c) => `'${c}', json_array(${c}, NULL)`).join(", ")})`);
+  }
+  return parts.reduce((a, b) => `json_patch(${a}, ${b})`);
+};
+
 /** One event per context doc with its full row, e.g. before the docs are removed for good. */
 function docEventsStmt(db: D1Database, ids: string[], action: string, by: Caller, ts: string, guard = "", guardParams: unknown[] = []) {
-  const payload = `json_object(${DOC_COLS.map((c) => `'${c}', json_array(${c}, NULL)`).join(", ")})`;
   return db
     .prepare(
       `INSERT INTO event (ts, actor, person_id, project_id, entity, entity_id, action, summary, diff_json)
-       SELECT ?, ?, ?, project_id, 'context_doc', id, ?, owner_kind || ':' || owner_id || '/' || slug, ${payload}
+       SELECT ?, ?, ?, project_id, 'context_doc', id, ?, owner_kind || ':' || owner_id || '/' || slug, ${docPayloadSql()}
        FROM context_doc WHERE id ${IN_IDS}${guard}`,
     )
     .bind(ts, by.actor, by.personId, action, JSON.stringify(ids), ...guardParams);
@@ -268,9 +288,9 @@ export async function deleteEntity(
   const stmts: D1PreparedStatement[] = [
     db
       .prepare(
-        `UPDATE ${kind} SET deleted_at = ?, deleted_by = ?${slug ? ", slug = ?" : ""} WHERE id = ? AND deleted_at IS NULL${closedGate ? ` AND NOT EXISTS (${closedGate})` : ""}`,
+        `UPDATE ${kind} SET deleted_at = ?, deleted_by = ?, deleted_by_person_id = ?${slug ? ", slug = ?" : ""} WHERE id = ? AND deleted_at IS NULL${closedGate ? ` AND NOT EXISTS (${closedGate})` : ""}`,
       )
-      .bind(ts, by.actor, ...(slug ? [slug] : []), id, ...(closedGate ? [JSON.stringify(gateIds)] : [])),
+      .bind(ts, by.actor, by.personId, ...(slug ? [slug] : []), id, ...(closedGate ? [JSON.stringify(gateIds)] : [])),
     eventStmtIfChanged(db, {
       by,
       project_id: projectId,
@@ -285,8 +305,8 @@ export async function deleteEntity(
     if (children[key].length)
       stmts.push(
         db
-          .prepare(`UPDATE ${table} SET deleted_at = ?, deleted_by = ? WHERE id ${IN_IDS} AND deleted_at IS NULL AND ${stamped}`)
-          .bind(ts, by.actor, JSON.stringify(children[key]), id, ts),
+          .prepare(`UPDATE ${table} SET deleted_at = ?, deleted_by = ?, deleted_by_person_id = ? WHERE id ${IN_IDS} AND deleted_at IS NULL AND ${stamped}`)
+          .bind(ts, by.actor, by.personId, JSON.stringify(children[key]), id, ts),
       );
   // Removing a required WP can complete a milestone.
   if (kind === "workpackage") stmts.push(...reachStmts(db, projectId!, by));
@@ -430,7 +450,7 @@ export async function restoreEntity(
   const restoredAgain = `EXISTS (SELECT 1 FROM ${kind} WHERE id = ? AND deleted_at IS NULL)`;
   const stmts: D1PreparedStatement[] = [
     db
-      .prepare(`UPDATE ${kind} SET deleted_at = NULL, deleted_by = NULL${slug ? ", slug = ?" : ""} WHERE id = ? AND deleted_at = ?`)
+      .prepare(`UPDATE ${kind} SET deleted_at = NULL, deleted_by = NULL, deleted_by_person_id = NULL${slug ? ", slug = ?" : ""} WHERE id = ? AND deleted_at = ?`)
       .bind(...(slug ? [slug] : []), id, stamp),
     eventStmtIfChanged(db, {
       by,
@@ -449,7 +469,7 @@ export async function restoreEntity(
     if (children[key].length)
       stmts.push(
         db
-          .prepare(`UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL WHERE id ${IN_IDS} AND deleted_at = ? AND ${restoredAgain}`)
+          .prepare(`UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, deleted_by_person_id = NULL WHERE id ${IN_IDS} AND deleted_at = ? AND ${restoredAgain}`)
           .bind(JSON.stringify(children[key]), stamp, id),
       );
   const scheduled = kind === "project" || kind === "workpackage" || kind === "milestone";
@@ -571,16 +591,17 @@ export async function purgeEntity(
  * parent are counted in `children`, not listed).
  */
 export async function listTrash(db: D1Database): Promise<TrashItem[]> {
-  type T = { id: string; title: string; project_id: string | null; deleted_at: string; deleted_by: string };
+  type T = { id: string; title: string; project_id: string | null; deleted_at: string; deleted_by: string; deleted_by_person_name: string | null };
+  const deletedBy = (table: string) => `deleted_at, deleted_by, ${personNameSql(`${table}.deleted_by_person_id`)} AS deleted_by_person_name`;
   const [p, w, m, d, pe, ri] = await db.batch([
-    db.prepare("SELECT id, title, id AS project_id, deleted_at, deleted_by FROM project WHERE deleted_at IS NOT NULL"),
-    db.prepare("SELECT id, title, project_id, parent_id, deleted_at, deleted_by FROM workpackage WHERE deleted_at IS NOT NULL"),
-    db.prepare("SELECT id, title, project_id, workpackage_id, deleted_at, deleted_by FROM milestone WHERE deleted_at IS NOT NULL"),
-    db.prepare("SELECT id, title, project_id, owner_kind, owner_id, deleted_at, deleted_by FROM context_doc WHERE deleted_at IS NOT NULL"),
+    db.prepare(`SELECT id, title, id AS project_id, ${deletedBy("project")} FROM project WHERE deleted_at IS NOT NULL`),
+    db.prepare(`SELECT id, title, project_id, parent_id, ${deletedBy("workpackage")} FROM workpackage WHERE deleted_at IS NOT NULL`),
+    db.prepare(`SELECT id, title, project_id, workpackage_id, ${deletedBy("milestone")} FROM milestone WHERE deleted_at IS NOT NULL`),
+    db.prepare(`SELECT id, title, project_id, owner_kind, owner_id, ${deletedBy("context_doc")} FROM context_doc WHERE deleted_at IS NOT NULL`),
     db.prepare(
-      "SELECT id, name AS title, NULL AS project_id, access_role, deleted_at, deleted_by FROM person WHERE deleted_at IS NOT NULL",
+      `SELECT id, name AS title, NULL AS project_id, access_role, ${deletedBy("person")} FROM person WHERE deleted_at IS NOT NULL`,
     ),
-    db.prepare("SELECT id, title, project_id, deleted_at, deleted_by FROM risk WHERE deleted_at IS NOT NULL"),
+    db.prepare(`SELECT id, title, project_id, ${deletedBy("risk")} FROM risk WHERE deleted_at IS NOT NULL`),
   ]);
   const projects = p.results as T[];
   const wps = w.results as Array<T & { parent_id: string | null }>;
