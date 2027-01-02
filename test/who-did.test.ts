@@ -322,6 +322,75 @@ describe("MCP", () => {
     expect(await mcp(JANE, "read_context", { doc_id: id })).toMatch(/^--- context: \S+ v2, by Jane Doe via Claude Code ---/);
     expect(await mcp(JOHN, "get_context_bundle", { project_id: p.id })).toContain("v2, by Jane Doe via Claude Code ---");
   });
+
+  describe("event payloads of get_project view=full", () => {
+    type Ev = { id: number; entity_id: string; action: string; diff_json?: string };
+    const IDS = ["created_by_person_id", "updated_by_person_id", "released_by_person_id", "deleted_by_person_id"];
+    const events = async (projectId: string): Promise<Ev[]> => JSON.parse(await mcp(JANE, "get_project", { id: projectId, view: "full" })).events;
+    const storedDiff = async (id: number) => (await db.prepare("SELECT diff_json FROM event WHERE id = ?").bind(id).first<string>("diff_json"))!;
+    const without = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([k]) => !IDS.includes(k)));
+
+    it("leave out the person ids after a document is deleted, and keep the rest as stored", async () => {
+      const p = await proj();
+      const d = await writeContext(db, { owner_kind: "project", owner_id: p.id, title: "Doc", content_md: 'text "created_by_person_id": 1\n' }, agent(jane));
+      await setContextMeta(db, d.id, { status: "draft" }, agent(jane));
+      await setContextMeta(db, d.id, { status: "released" }, agent(jane));
+      await deleteEntity(db, "context_doc", d.id, agent(jane));
+
+      const all = await events(p.id);
+      const sent = all.find((e) => e.entity_id === d.id && e.action === "delete")!;
+      const before = await storedDiff(sent.id);
+      const stored = JSON.parse(before);
+      expect(stored).toMatchObject({ created_by_person_id: [jane, null], updated_by_person_id: [jane, null], released_by_person_id: [jane, null] });
+      const got = JSON.parse(sent.diff_json!);
+      for (const k of IDS) expect(got).not.toHaveProperty(k);
+      expect(got).toEqual(without(stored));
+      expect(got).toMatchObject({ filename: [null, null], content_md: ['text "created_by_person_id": 1\n', null], updated_by: ["mcp:Claude Code", null] });
+      // the other events are sent as they are stored
+      const others = all.filter((e) => e.diff_json && e.id !== sent.id);
+      expect(others.length).toBeGreaterThan(0);
+      for (const e of others) expect(e.diff_json).toBe(await storedDiff(e.id));
+    });
+
+    it("leave them out after a purge with children too; REST keeps the payload as stored", async () => {
+      const p = await proj();
+      const w = await upsertWorkpackage(db, p.id, { title: "parent" }, SYS);
+      const sub = await upsertWorkpackage(db, p.id, { title: "child", parent_id: w.id }, SYS);
+      await upsertMilestone(db, p.id, { title: "m", workpackage_id: sub.id }, SYS);
+      const d = await writeContext(db, { owner_kind: "workpackage", owner_id: sub.id, title: "D", content_md: "x" }, agent(jane));
+      await deleteEntity(db, "workpackage", w.id, agent(jane));
+      await purgeEntity(db, "workpackage", w.id, SYS, new Date(Date.now() + (POLICY.retention_days + 1) * 86_400_000));
+
+      const all = await events(p.id);
+      const purge = all.find((e) => e.entity_id === w.id && e.action === "purge")!;
+      const before = await storedDiff(purge.id);
+      const stored = JSON.parse(before);
+      const [kids] = stored.purged_children;
+      expect(kids.workpackages).toMatchObject([{ id: sub.id, deleted_by_person_id: jane }]);
+      expect(kids.milestones).toMatchObject([{ title: "m", deleted_by_person_id: jane }]);
+      expect(JSON.parse(purge.diff_json!)).toEqual({
+        ...stored,
+        purged_children: [{ ...kids, workpackages: kids.workpackages.map(without), milestones: kids.milestones.map(without) }, null],
+      });
+
+      const doc = all.find((e) => e.entity_id === d.id && e.action === "purge")!;
+      expect(JSON.parse(doc.diff_json!)).toEqual(without(JSON.parse(await storedDiff(doc.id))));
+      for (const e of all) for (const k of IDS) expect(e.diff_json ?? "", `${e.action} ${k}`).not.toContain(k);
+
+      const overRest = (await rest(JANE, "GET", `/api/events?project_id=${p.id}`)).body as Ev[];
+      expect(overRest.find((e) => e.id === purge.id)!.diff_json).toBe(before);
+    });
+
+    it("send a payload that is not JSON as it is", async () => {
+      const p = await proj();
+      const text = '{"created_by_person_id": ["cut off';
+      await db
+        .prepare("INSERT INTO event (ts, actor, project_id, entity, entity_id, action, summary, diff_json) VALUES (?, 'test', ?, 'context_doc', 'broken', 'delete', 's', ?)")
+        .bind(new Date().toISOString(), p.id, text)
+        .run();
+      expect((await events(p.id)).find((e) => e.entity_id === "broken")!.diff_json).toBe(text);
+    });
+  });
 });
 
 describe("document payload of delete and purge events", () => {
@@ -337,7 +406,7 @@ describe("document payload of delete and purge events", () => {
     return max;
   }
 
-  it("no SQL function gets more than the 32 arguments D1 allows", () => {
+  it("is built in two calls, to keep the arguments per SQL function low", () => {
     expect(maxArguments("json_object('a', json_array(a, NULL), 'b', 1)")).toBe(4);
     expect(docPayloadSql()).toMatch(/^json_patch\(json_object\(/);
     expect(maxArguments(docPayloadSql())).toBeLessThanOrEqual(32);

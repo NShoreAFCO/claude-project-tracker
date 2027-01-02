@@ -188,7 +188,7 @@ async function collectChildren(db: D1Database, kind: EntityKind, r: Row, mode: M
   return out;
 }
 
-/** Columns per json_object call: D1 takes at most 32 arguments per SQL function, two for each column. */
+/** Columns per json_object call, two arguments for each: the payload is built in two calls to keep the arguments per SQL function low. */
 const DOC_COLS_PER_CALL = 16;
 /**
  * SQL for a context_doc row as an event diff, {column: [value, null]}. Each json_object holds some of the columns; json_patch joins
