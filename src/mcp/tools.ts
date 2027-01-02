@@ -110,6 +110,17 @@ function docForAgent<T extends Partial<Record<NewDocKey, unknown>>>(d: T): Omit<
   return rest;
 }
 
+/** Event as returned to agents: the payload of a delete or purge without the person ids of its rows. The stored event keeps them. */
+function eventForAgent<T extends { diff_json: string | null }>(e: T): T {
+  if (!e.diff_json?.includes("_by_person_id")) return e;
+  try {
+    const diff = JSON.parse(e.diff_json, (k, v) => (/^(created|updated|released|deleted)_by_person_id$/.test(k) ? undefined : v));
+    return { ...e, diff_json: JSON.stringify(diff) };
+  } catch {
+    return e; // not JSON: sent as it is
+  }
+}
+
 function omitUndefined<T extends Record<string, unknown>>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
 }
@@ -303,7 +314,11 @@ export function registerTools(reg: Reg): void {
       }),
       readOnly: true,
     },
-    async (args, tc) => shapeProjectDetail(await getProjectDetail(tc.db, args.id, tc.by), args),
+    async (args, tc) => {
+      const detail = await getProjectDetail(tc.db, args.id, tc.by);
+      // only view=full returns the events
+      return shapeProjectDetail(args.view === "full" ? { ...detail, events: detail.events.map(eventForAgent) } : detail, args);
+    },
   );
 
   reg(

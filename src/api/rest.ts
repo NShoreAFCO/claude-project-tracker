@@ -42,8 +42,9 @@ import { isAuditConfigured, runAuditExport } from "../audit/export";
 const MAX_JSON = 1024 * 1024;
 
 /**
- * deleted_by_person_id is never sent: the rows read with SELECT * are live, where it is always null, and the trash gives the name.
- * One place for all routes, so a new one cannot send it by accident.
+ * deleted_by_person_id is never sent as a field of a row: the rows read with SELECT * are live, where it is always null, and the trash
+ * gives the name. One place for all routes, so a new one cannot send it by accident. The payload of a purge event (diff_json, a string)
+ * is sent as stored and has it.
  */
 const withoutDeleter = (key: string, value: unknown): unknown => (key === "deleted_by_person_id" ? undefined : value);
 
