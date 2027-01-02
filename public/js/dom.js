@@ -363,6 +363,7 @@ export function conflictDialog(current, describe) {
  * Generic form dialog.
  * fields: [{ name, label, type: text|textarea|select|number|date|checkbox|range|url, value, options: [[value,label]], required, min, max, step, full }]
  * Inputs also take maxlength, and live(value) => text for a line under the field that follows the typing.
+ * The dialog starts in the first field, or in the input marked focus: true.
  * onSubmit(values) may throw; the dialog stays open and shows the error. Resolves the onSubmit result, or null if cancelled.
  */
 export function formDialog({ title, fields, onSubmit, submitLabel = t("save"), narrow = true, intro }) {
@@ -507,12 +508,14 @@ export function formDialog({ title, fields, onSubmit, submitLabel = t("save"), n
       } catch (e) {
         err.textContent = errorText(e);
         err.hidden = false;
+        // the line stands at the foot, which a long dialog may have out of view
+        err.scrollIntoView({ block: "nearest" });
       } finally {
         submit.disabled = false;
       }
     });
     m.body.append(form);
-    form.querySelector("input,textarea,select")?.focus();
+    (inputs[fields.find((f) => f.focus)?.name] || form.querySelector("input,textarea,select"))?.focus();
   });
 }
 

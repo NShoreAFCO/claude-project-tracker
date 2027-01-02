@@ -119,6 +119,7 @@ export class FEl extends FNode {
   focus() {
     this.doc.activeElement = this;
   }
+  scrollIntoView(_opts?: unknown) {}
   close() {
     this.attrs.delete("open");
   }
