@@ -184,7 +184,7 @@ describe("MCP server", () => {
     );
     expect(r.slug).toBe("handover");
     const read = text(await call("read_context", { owner_kind: "project", owner_id: "mcp-roundtrip", slug: "handover" }));
-    expect(read).toMatch(/^--- context: project:mcp-roundtrip\/handover v2, by mcp:Claude Test ---/);
+    expect(read).toMatch(/^--- context: project:mcp-roundtrip\/handover v2, by user via Claude Test ---/);
   });
   it("a call that still sends on_behalf_of succeeds and is attributed to the login's person", async () => {
     const p = JSON.parse(text(await call("create_project", { title: "MCP Obo" })));

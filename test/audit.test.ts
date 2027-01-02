@@ -179,6 +179,38 @@ describe("audit export (SPEC §8)", () => {
     expect(gh.calls).toHaveLength(0);
   });
 
+  it("carries person ids, never the names behind them", async () => {
+    const name = "Nora Nameless";
+    await db
+      .prepare("INSERT INTO person (id, name, internal, version, created_at, updated_at) VALUES ('export-person', ?, 1, 1, '2026-01-01', '2026-01-01')")
+      .bind(name)
+      .run();
+    const agent = testCaller({ actor: "mcp:Claude Code", personId: "export-person", channel: "mcp" });
+    await createProject(db, { id: "alpha", title: "Alpha" }, actor);
+    await upsertWorkpackage(db, "alpha", { title: "W" }, agent);
+    await upsertMilestone(db, "alpha", { title: "M" }, agent);
+    await writeContext(db, { owner_kind: "project", owner_id: "alpha", title: "Mine", content_md: "x" }, agent);
+    await writeContext(db, { owner_kind: "project", owner_id: "alpha", title: "Old", content_md: "y" }, actor);
+    const gone = await writeContext(db, { owner_kind: "project", owner_id: "alpha", title: "Gone", content_md: "z" }, agent);
+    await deleteContext(db, gone.id, agent);
+    await runAuditExport(env);
+
+    const mine = gh.files().get("context/alpha/project-alpha/mine.md")!;
+    expect(mine).toContain('updated_by: "mcp:Claude Code"\nupdated_by_person: export-person\n---\n');
+    expect(gh.files().get("context/alpha/project-alpha/old.md")).toContain('updated_by: "user:user@example.com"\n---\n');
+    const lines = jsonl(month());
+    expect(lines.map((l) => l.person_id)).toEqual([null, "export-person", "export-person", "export-person", null, "export-person", "export-person"]);
+    expect(lines.at(-1).diff.updated_by_person_id).toEqual(["export-person", null]);
+    const snapshot = gh.files().get("snapshot/projects.json")!;
+    expect(JSON.parse(snapshot).projects[0].context_docs.map((d: Record<string, unknown>) => [d.slug, d.created_by_person_id, d.updated_by_person_id, d.released_by_person_id])).toEqual([
+      ["mine", "export-person", "export-person", null],
+      ["old", null, null, null],
+    ]);
+    expect(snapshot).not.toContain("deleted_by_person_id");
+    for (const [path, text] of gh.files()) expect(text, path).not.toContain(name);
+    await db.prepare("DELETE FROM person WHERE id = 'export-person'").run();
+  });
+
   it("updates changed docs, removes deleted and cascaded ones, appends events without duplicates", async () => {
     await createProject(db, { id: "alpha", title: "Alpha" }, actor);
     await createProject(db, { id: "beta", title: "Beta" }, actor);

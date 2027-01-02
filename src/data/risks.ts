@@ -46,6 +46,7 @@ export interface RiskRow {
   updated_at: string;
   deleted_at: string | null;
   deleted_by: string | null;
+  deleted_by_person_id?: string | null;
 }
 
 export type RiskOut = RiskRow & { owner: PersonRefOut };

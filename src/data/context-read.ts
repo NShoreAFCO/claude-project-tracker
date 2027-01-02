@@ -1,4 +1,5 @@
-import type { ContextDocRow, OwnerKind } from "../types";
+import type { ContextDocRow, DocPersonNames, OwnerKind } from "../types";
+import { actorText, personNameSql } from "./actor";
 import { LIVE, NotFoundError, ValidationError, utf8Bytes } from "./util";
 import { ensureSchedule } from "./schedule";
 import { openRisksMarkdown } from "./risks";
@@ -9,15 +10,26 @@ export type OwnerRef = { owner_kind: OwnerKind; owner_id: string };
 const withCode = (w: { code: string | null; title: string }): string => (w.code ? `${w.code} ${w.title}` : w.title);
 
 export type OwnerInfo = OwnerRef & { project_id: string; title: string };
-export type DocMeta = Omit<ContextDocRow, "content_md" | "deleted_at" | "deleted_by">;
+/** A document as read: the row with the names of its persons. */
+export type DocRead = ContextDocRow & DocPersonNames;
+/** Metadata for lists and conflict bodies: names beside the client fields, no person ids. */
+export type DocMeta = Omit<
+  DocRead,
+  "content_md" | "deleted_at" | "deleted_by" | "deleted_by_person_id" | "created_by_person_id" | "updated_by_person_id" | "released_by_person_id"
+>;
 
-const META_COLS =
-  "id, project_id, owner_kind, owner_id, title, slug, source, filename, pinned, sort, bytes, version, status, released_by, released_at, created_at, updated_at, created_by, updated_by";
+/** The DocPersonNames columns of a query on context_doc (without an alias). */
+const DOC_NAMES = (["created_by", "updated_by", "released_by"] as const)
+  .map((f) => `${personNameSql(`context_doc.${f}_person_id`)} AS ${f}_person_name`)
+  .join(", ");
+/** Start of every full read of a document; the condition follows. */
+export const SELECT_DOC = `SELECT context_doc.*, ${DOC_NAMES} FROM context_doc`;
+const META_COLS = `id, project_id, owner_kind, owner_id, title, slug, source, filename, pinned, sort, bytes, version, status, released_by, released_at, created_at, updated_at, created_by, updated_by, ${DOC_NAMES}`;
 const OWNER_KINDS: readonly OwnerKind[] = ["project", "workpackage", "branch"];
 const MAX_DEPTH = 20;
 
-export const docHeader = (d: Pick<ContextDocRow, "owner_kind" | "owner_id" | "slug" | "version" | "updated_by">): string =>
-  `--- context: ${d.owner_kind}:${d.owner_id}/${d.slug} v${d.version}, by ${d.updated_by} ---`;
+export const docHeader = (d: Pick<DocRead, "owner_kind" | "owner_id" | "slug" | "version" | "updated_by" | "updated_by_person_name">): string =>
+  `--- context: ${d.owner_kind}:${d.owner_id}/${d.slug} v${d.version}, by ${actorText(d.updated_by, d.updated_by_person_name)} ---`;
 
 export async function resolveOwner(db: D1Database, ref: OwnerRef): Promise<OwnerInfo> {
   if (!OWNER_KINDS.includes(ref.owner_kind)) throw new ValidationError(`owner_kind must be one of ${OWNER_KINDS.join("|")}`);
@@ -121,14 +133,14 @@ export async function listContext(
 export async function readContext(
   db: D1Database,
   key: { doc_id: string } | (OwnerRef & { slug: string }),
-): Promise<ContextDocRow & { header: string }> {
+): Promise<DocRead & { header: string }> {
   const doc =
     "doc_id" in key
-      ? await db.prepare(`SELECT * FROM context_doc WHERE id = ? AND ${LIVE()}`).bind(key.doc_id).first<ContextDocRow>()
+      ? await db.prepare(`${SELECT_DOC} WHERE id = ? AND ${LIVE()}`).bind(key.doc_id).first<DocRead>()
       : await db
-          .prepare(`SELECT * FROM context_doc WHERE owner_kind = ? AND owner_id = ? AND slug = ? AND ${LIVE()}`)
+          .prepare(`${SELECT_DOC} WHERE owner_kind = ? AND owner_id = ? AND slug = ? AND ${LIVE()}`)
           .bind(key.owner_kind, key.owner_id, key.slug)
-          .first<ContextDocRow>();
+          .first<DocRead>();
   if (!doc) throw new NotFoundError("context document not found");
   return { ...doc, header: docHeader(doc) };
 }
