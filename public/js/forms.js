@@ -24,11 +24,15 @@ const tagsIn = (s) =>
         .map((x) => x.trim())
         .filter(Boolean)
     : [];
-/** Flatten the WP tree to [[id, "— title"]] options, indented by depth. */
+/** The work package code format, the same as the server checks. */
+export const WP_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,11}$/;
+/** A work package as pick lists name it: code before title, without a code only the title. */
+const wpLabel = (w) => (w.code ? `${w.code} ${w.title}` : w.title);
+/** Flatten the WP tree to [[id, "— code title"]] options, indented by depth. */
 export function wpOptions(tree, excludeId, depth = 0, out = []) {
   for (const w of tree || []) {
     if (w.id === excludeId) continue; // also skips its subtree (no cycles)
-    out.push([w.id, `${"— ".repeat(depth)}${w.title}`]);
+    out.push([w.id, `${"— ".repeat(depth)}${wpLabel(w)}`]);
     wpOptions(w.children, excludeId, depth + 1, out);
   }
   return out;
@@ -99,7 +103,7 @@ export function wpStatusOptions(existing, statuses, verification = existing?.ver
       : existing?.status === "done" || existing?.status === "dropped"
         ? t("errCode.REVIEW_NEEDS_OPEN")
         : openSubs.length
-          ? t("errCode.OPEN_SUBWPS", { list: openSubs.map((w) => w.title).join(", ") })
+          ? t("errCode.OPEN_SUBWPS", { list: openSubs.map(wpLabel).join(", ") })
           : null;
   return statuses.map((status) => {
     if (status === "review" && reviewBlocked) return [status, t("status." + status), { disabled: true, title: reviewBlocked }];
@@ -358,7 +362,20 @@ export async function wpForm(projectId, existing, tree, parentId = null, milesto
     title: existing ? t("formWpEdit") : t("formWpNew"),
     narrow: false,
     fields: [
-      { name: "title", label: t("fTitle"), required: true, value: w.title },
+      {
+        name: "code",
+        label: t("fCode"),
+        value: w.code,
+        maxlength: 12,
+        hint: t("fCodeHint"),
+        // another item with the same code (compared as the server does): say so, never block
+        live: (value) => {
+          const code = value.trim();
+          const other = code && flatWps(tree).find((x) => x.id !== existing?.id && x.code === code);
+          return other ? t("wpCodeUsed", { item: wpLabel(other) }) : "";
+        },
+      },
+      { name: "title", label: t("fTitle"), required: true, value: w.title, focus: true },
       {
         name: "status",
         label: t("fStatus"),
@@ -491,6 +508,7 @@ export async function wpForm(projectId, existing, tree, parentId = null, milesto
       },
     ],
     onSubmit: async (v) => {
+      if (v.code && !WP_CODE_RE.test(v.code)) throw new Error(t("wpCodeRule"));
       const body = {
         ...v,
         verified_by: v.status === "done" && v.verified_by ? v.verified_by : undefined,
@@ -529,7 +547,7 @@ export async function wpForm(projectId, existing, tree, parentId = null, milesto
 export function milestoneForm(projectId, existing, tree) {
   const m = existing || {};
   const all = wpOptions(tree);
-  const mains = (tree || []).map((w) => [w.id, w.title]);
+  const mains = (tree || []).map((w) => [w.id, wpLabel(w)]);
   return formDialog({
     title: t(existing ? "milestone" : "addMilestone"),
     narrow: false,

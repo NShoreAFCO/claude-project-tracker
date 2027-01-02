@@ -22,7 +22,7 @@ import { ConflictError, NotFoundError, ValidationError, utf8Bytes } from "../dat
 import { listPersons, upsertPerson } from "../data/persons";
 import { myOpenLeaves, summary as portfolioSummary } from "../data/portfolio";
 import { compactResult } from "./compact";
-import { WP_STATUSES, type PersonRow } from "../types";
+import { WP_STATUSES, type DocPersonNames, type PersonRow } from "../types";
 import { POLICY } from "../policy";
 import { VERIFICATIONS } from "../data/rules";
 import { GUIDE_TOPICS, guideText } from "./guide";
@@ -90,8 +90,35 @@ function projectScopeFields() {
 
 /** Person as returned to agents: no phone or contact note (they need ids, names and emails to reference people). */
 function personForAgent(p: PersonRow) {
-  const { phone: _phone, contact_note: _note, deleted_at: _d, deleted_by: _db, ...rest } = p;
+  const { phone: _phone, contact_note: _note, deleted_at: _d, deleted_by: _db, deleted_by_person_id: _dp, ...rest } = p;
   return rest;
+}
+
+type NewDocKey = keyof DocPersonNames | "created_by_person_id" | "updated_by_person_id" | "released_by_person_id" | "deleted_by_person_id";
+/** Document metadata as returned to agents: without the persons, whom the header above a document's text names. */
+function docForAgent<T extends Partial<Record<NewDocKey, unknown>>>(d: T): Omit<T, NewDocKey> {
+  const {
+    created_by_person_id: _ci,
+    updated_by_person_id: _ui,
+    released_by_person_id: _ri,
+    deleted_by_person_id: _di,
+    created_by_person_name: _cn,
+    updated_by_person_name: _un,
+    released_by_person_name: _rn,
+    ...rest
+  } = d;
+  return rest;
+}
+
+/** Event as returned to agents: the payload of a delete or purge without the person ids of its rows. The stored event keeps them. */
+function eventForAgent<T extends { diff_json: string | null }>(e: T): T {
+  if (!e.diff_json?.includes("_by_person_id")) return e;
+  try {
+    const diff = JSON.parse(e.diff_json, (k, v) => (/^(created|updated|released|deleted)_by_person_id$/.test(k) ? undefined : v));
+    return { ...e, diff_json: JSON.stringify(diff) };
+  } catch {
+    return e; // not JSON: sent as it is
+  }
 }
 
 function omitUndefined<T extends Record<string, unknown>>(value: T): T {
@@ -287,7 +314,11 @@ export function registerTools(reg: Reg): void {
       }),
       readOnly: true,
     },
-    async (args, tc) => shapeProjectDetail(await getProjectDetail(tc.db, args.id, tc.by), args),
+    async (args, tc) => {
+      const detail = await getProjectDetail(tc.db, args.id, tc.by);
+      // only view=full returns the events
+      return shapeProjectDetail(args.view === "full" ? { ...detail, events: detail.events.map(eventForAgent) } : detail, args);
+    },
   );
 
   reg(
@@ -844,14 +875,16 @@ export function registerTools(reg: Reg): void {
       readOnly: true,
     },
     async (args, tc) =>
-      listContext(
-        tc.db,
-        {
-          owner_kind: args.owner_kind,
-          owner_id: args.owner_id,
-        },
-        args.inherited,
-      ),
+      (
+        await listContext(
+          tc.db,
+          {
+            owner_kind: args.owner_kind,
+            owner_id: args.owner_id,
+          },
+          args.inherited,
+        )
+      ).map(docForAgent),
   );
 
   reg(
@@ -959,7 +992,7 @@ export function registerTools(reg: Reg): void {
       const document = await writeContext(tc.db, { ...omitUndefined(args), source: "claude" }, tc.by);
 
       const { content_md: _content, ...result } = document;
-      return result;
+      return docForAgent(result);
     },
   );
 
@@ -1057,7 +1090,7 @@ export function registerTools(reg: Reg): void {
         { title: args.title ?? undefined, pinned: args.pinned, sort: args.sort, status: args.status },
         tc.by,
       );
-      return result;
+      return docForAgent(result);
     },
   );
 

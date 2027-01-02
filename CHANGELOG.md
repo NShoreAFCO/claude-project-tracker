@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.12.0 — 2027-01-02 (who wrote, released or deleted it)
+
+**Migration 0010: run `npm run backup`, then `npm run db:migrate:remote`, before `npm run deploy`.** Deployed without it, documents, deleting, restoring and the trash fail. The list of MCP tools is unchanged. Reload open dashboard tabs afterwards. No breaking change, unless a client of yours reads the `by mcp:...` part of a document header (see "Good to know").
+
+### Added
+- Context documents, their revisions, releases and the trash name the person first and the client second: "Jane Doe · via Claude Code". Changes made in the dashboard show the person alone (#104, second part).
+- The work package form has an optional code field, for example "WP3.2" or "T07". If another item in the project already has the code, a line below the field names it. Saving stays possible, but agents then need the id.
+- REST: `created_by_person_name`, `updated_by_person_name` and `released_by_person_name` on documents, `changed_by_person_name` on revisions and `deleted_by_person_name` in the trash.
+
+### Changed
+- Agents see the person in the header above a document and in the heading of every section appended from now on: "Jane Doe via Claude Code".
+- Lists to pick a work package from show its code before the title.
+- If saving a form fails, the dialog scrolls to the error.
+- `ws` is raised to 8.23.4 (`npm audit`, high). It is used for development and tests only.
+
+### Good to know
+- Older entries keep the client name; nothing is filled in afterwards.
+- A client or script that reads `by mcp:...` from a document header or a section heading must adapt.
+- The audit export gets person ids, not names, in its event lines, front matter and snapshot. The heading of a new section is part of the document text, so the name in it reaches the Git repository of the export and stays there.
+- Going back to the previous version: see `docs/UPDATING.md`.
+
+Upgrade: `git fetch upstream && git merge upstream/main`, then `npm install`, `npm test`, `npm run check`, `npm run backup`, `npm run db:migrate:remote`, `npm run deploy`.
+
 ## v0.11.1 — 2026-12-31 (who did it)
 
 No migration when you come from v0.9.0 or later (from an older version, follow the v0.9.0 notes first: migration 0009). Deploy only. MCP unchanged. Reload open dashboard tabs afterwards. No breaking change.

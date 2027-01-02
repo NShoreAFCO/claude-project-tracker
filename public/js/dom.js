@@ -362,6 +362,8 @@ export function conflictDialog(current, describe) {
 /**
  * Generic form dialog.
  * fields: [{ name, label, type: text|textarea|select|number|date|checkbox|range|url, value, options: [[value,label]], required, min, max, step, full }]
+ * Inputs also take maxlength, and live(value) => text for a line under the field that follows the typing.
+ * The dialog starts in the first field, or in the input marked focus: true.
  * onSubmit(values) may throw; the dialog stays open and shows the error. Resolves the onSubmit result, or null if cancelled.
  */
 export function formDialog({ title, fields, onSubmit, submitLabel = t("save"), narrow = true, intro }) {
@@ -405,12 +407,29 @@ export function formDialog({ title, fields, onSubmit, submitLabel = t("save"), n
           (f.options || []).map(([v, l, opt]) => h("option", { value: v, disabled: !!opt?.disabled, title: opt?.title }, l)),
         );
       else
-        input = h("input", { id, name: f.name, type: f.type || "text", min: f.min, max: f.max, step: f.step, placeholder: f.placeholder });
+        input = h("input", {
+          id,
+          name: f.name,
+          type: f.type || "text",
+          min: f.min,
+          max: f.max,
+          maxlength: f.maxlength,
+          step: f.step,
+          placeholder: f.placeholder,
+        });
       if (f.type === "checkbox") input.checked = !!f.value;
       else input.value = f.value ?? "";
       if (f.required) input.required = true;
       if (f.disabled) input.disabled = true;
       inputs[f.name] = input;
+      let live = null;
+      if (f.live) {
+        live = h("p.meta.hint.field-live", { id: `${id}-live`, role: "status" });
+        input.setAttribute("aria-describedby", f.hint ? `${id}-live ${id}-hint` : `${id}-live`);
+        const sync = () => (live.textContent = f.live(input.value));
+        input.addEventListener("input", sync);
+        sync();
+      }
       const wrap =
         f.type === "checkbox"
           ? h("div.field", { style: f.full ? { "grid-column": "1 / -1" } : undefined }, h("label.check", { for: id }, input, f.label))
@@ -419,6 +438,7 @@ export function formDialog({ title, fields, onSubmit, submitLabel = t("save"), n
               { style: f.full || f.type === "textarea" ? { "grid-column": "1 / -1" } : undefined },
               h("label", { for: id }, f.label),
               input,
+              live,
               f.hint ? h("p.meta.hint", { id: `${id}-hint` }, f.hint) : null,
             );
       wraps[f.name] = wrap;
@@ -488,12 +508,14 @@ export function formDialog({ title, fields, onSubmit, submitLabel = t("save"), n
       } catch (e) {
         err.textContent = errorText(e);
         err.hidden = false;
+        // the line stands at the foot, which a long dialog may have out of view
+        err.scrollIntoView({ block: "nearest" });
       } finally {
         submit.disabled = false;
       }
     });
     m.body.append(form);
-    form.querySelector("input,textarea,select")?.focus();
+    (inputs[fields.find((f) => f.focus)?.name] || form.querySelector("input,textarea,select"))?.focus();
   });
 }
 

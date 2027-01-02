@@ -55,6 +55,15 @@ git push
     ```
 
     Deploy the previous Worker right afterwards, and make sure nobody sets `review` or a command in between. These two statements leave no entry in the history; the commands remain in the backup, so keep it private.
+- Release v0.12.0: migration 0010 (the person behind documents, revisions and deletions, additive). Run `npm run backup`, then `npm run db:migrate:remote`, **before** `npm run deploy`: the new Worker reads and writes the new columns, so deployed first, reading and writing documents, deleting, restoring and the trash fail. Older entries keep showing the client name. The audit export gets person ids; the heading of a section appended from now on names its author, and the export copies document text into Git, where such a name stays for good.
+  - **Going back from v0.12.0 to the previous version.** No preparation is needed: the previous Worker runs on the new schema and shows the client names as before. But it does not touch the new columns, so a document it changes keeps the person of the earlier change. So clear the persons of everything written meanwhile, and run the statements right before you deploy v0.12.0 again: what the previous version writes after them is missed. `<time>` is just before you deployed the previous version, in UTC, for example `2027-01-31T14:00:00.000Z`; `<database>` is your D1 database name. Run the last statement for `project`, `workpackage`, `milestone`, `context_doc`, `person` and `risk`:
+
+    ```powershell
+    node scripts/wrangler-env.mjs d1 execute <database> --remote --command "UPDATE context_doc SET updated_by_person_id = NULL WHERE updated_at >= '<time>'"
+    node scripts/wrangler-env.mjs d1 execute <database> --remote --command "UPDATE context_doc SET released_by_person_id = NULL WHERE released_at >= '<time>'"
+    node scripts/wrangler-env.mjs d1 execute <database> --remote --command "UPDATE <table> SET deleted_by_person_id = NULL WHERE deleted_at IS NULL OR deleted_at >= '<time>'"
+    ```
+
 - Read `CHANGELOG.md` for anything else to do. Release R1 needs `policy.admins` in `instance/instance.config.json` (the admin email address or addresses, which must be among `deploy.allowedEmails`); until then `npm run setup:check` fails. Running `npm run setup` again asks for it.
 - Release R5 enforces roles: viewers cannot write, and closing or reopening a project and verifying a `sign_off` need the `decider` role. Check the People view before you deploy and give the right people `decider`.
 - Without a saved token file (`secrets/`), the scripts that call Cloudflare (`db:migrate:remote`, `deploy`, backup) use wrangler's own login: run `npx wrangler login` once (`npx wrangler whoami` shows the state). The account comes from the instance config. If neither a token nor a login exists, the message "run npm run setup first" appears.

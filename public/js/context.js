@@ -2,6 +2,7 @@
 // append mode, history with line diff and restore, bundle copy/download.
 import { t, fmtBytes, fmtDateTime, STRINGS } from "./i18n.js";
 import { api } from "./api.js";
+import { whoDid } from "./actor.js";
 import { h, clear, openModal, toast, toastError, copyText, confirmDialog, saveWithConflict, menuButton } from "./dom.js";
 import { can, gate as roleGate } from "./access.js";
 import { renderMarkdown } from "./markdown.js";
@@ -211,10 +212,10 @@ function docList(docs, detail) {
         docStatusBadge(d),
         h(
           "div.sub",
-          `${fmtBytes(d.bytes)} · ${t("ctxVersion", { v: d.version })} · ${t("ctxUpdated", { when: fmtDateTime(d.updated_at), by: d.updated_by })}`,
+          `${fmtBytes(d.bytes)} · ${t("ctxVersion", { v: d.version })} · ${t("ctxUpdated", { when: fmtDateTime(d.updated_at), by: whoDid({ actor: d.updated_by, person_name: d.updated_by_person_name }) })}`,
         ),
         d.status === "released" && d.released_at
-          ? h("div.sub", t("ctxReleasedBy", { when: fmtDateTime(d.released_at), by: d.released_by || t("none") }))
+          ? h("div.sub", t("ctxReleasedBy", { when: fmtDateTime(d.released_at), by: whoDid({ actor: d.released_by, person_name: d.released_by_person_name }) || t("none") }))
           : null,
       ),
       h(
@@ -408,7 +409,7 @@ export async function openEditor(docId) {
       const res = await saveWithConflict(
         (ver) => api.contextReplace(d.id, { title: title.value, content_md: area.value, expected_version: ver }),
         d.version,
-        (cur) => h("p", `${cur.title} · v${cur.version} · ${cur.updated_by}`),
+        (cur) => h("p", `${cur.title} · v${cur.version} · ${whoDid({ actor: cur.updated_by, person_name: cur.updated_by_person_name })}`),
       );
       if (res?.cancelled) return;
       if (res?.reload) {
@@ -493,7 +494,7 @@ export async function openHistory(docId) {
         h(
           "div",
           h("button.linkbtn", { type: "button", on: { click: () => showRev(r) } }, t("ctxRevision", { v: r.version })),
-          ` · ${r.changed_by} · ${fmtBytes(r.bytes)}`,
+          ` · ${whoDid({ actor: r.changed_by, person_name: r.changed_by_person_name })} · ${fmtBytes(r.bytes)}`,
         ),
       ),
     );

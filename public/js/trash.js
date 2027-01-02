@@ -1,6 +1,7 @@
 // Trash view (spec F10): deleted items with restore (admins) and purge (admins, after the retention period).
 import { t, fmtDateTime } from "./i18n.js";
 import { api } from "./api.js";
+import { whoDid } from "./actor.js";
 import { can } from "./access.js";
 import { h, clear, claimView, toast, toastError, confirmDialog } from "./dom.js";
 import { changed } from "./forms.js";
@@ -41,7 +42,7 @@ export async function renderTrash(main) {
       "tr",
       h("td.kind", { dataset: { label: t("colKind") } }, capital(t(`entityKind.${it.kind}`))),
       h("td.p-name", h("strong", it.title), it.project_id && it.kind !== "project" ? h("div.meta", it.project_id) : null),
-      h("td", { dataset: { label: t("colDeleted") } }, fmtDateTime(it.deleted_at), h("div.meta", it.deleted_by)),
+      h("td", { dataset: { label: t("colDeleted") } }, fmtDateTime(it.deleted_at), h("div.meta", whoDid({ actor: it.deleted_by, person_name: it.deleted_by_person_name }))),
       h(
         `td.num${it.children ? "" : ".blank"}`,
         { dataset: { label: t("colChildren") } },
