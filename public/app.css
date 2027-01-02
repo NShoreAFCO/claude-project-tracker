@@ -1157,6 +1157,17 @@ td .chip.late,
 .hint {
   margin: 0.25rem 0 0;
 }
+/* live line under a form field */
+.field-live {
+  border-left: 3px solid var(--status-waiting, var(--status-hold));
+  padding-left: 0.5rem;
+  color: var(--color-text-strong);
+}
+.field-live:empty {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
 .people {
   display: flex;
   flex-wrap: wrap;
