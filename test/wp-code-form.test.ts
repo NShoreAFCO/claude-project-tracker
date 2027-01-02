@@ -32,7 +32,9 @@ beforeEach(() => {
     return sel === "input:checked" ? all.call(this, "input").filter((x: FEl) => x.checked) : all.call(this, sel);
   };
   proto.querySelector = function (this: FEl, sel: string) {
-    return sel.includes(",") ? null : one.call(this, sel);
+    if (!sel.includes(",")) return one.call(this, sel);
+    const parts = sel.split(",");
+    return all.call(this, "").find((x: FEl) => parts.some((p) => x.matches(p))) ?? null;
   };
   Object.defineProperty(proto, "options", { configurable: true, get() { return this.querySelectorAll("option"); } });
   Object.defineProperty(proto, "selectedOptions", { configurable: true, get: () => [] });
@@ -132,6 +134,31 @@ describe("work package form: code field", () => {
     }
     type("T07");
     await sent(api.createWp);
+  });
+
+  it.each([
+    ["new", null],
+    ["existing", wp("w", "T01", "W")],
+  ])("starts in the title (%s item)", async (_, existing) => {
+    await openForm(existing);
+    expect(doc.activeElement).toBe(control("title"));
+  });
+
+  it("other dialogs start in their first field", () => {
+    void logProgressForm("p1", tree);
+    expect(doc.activeElement).toBe(doc.body.querySelector("form")!.querySelector("input,textarea,select"));
+  });
+
+  it("scrolls a save error into view", async () => {
+    const seen: unknown[] = [];
+    proto.scrollIntoView = function (this: FEl, opts: unknown) {
+      seen.push([this.getAttribute("role"), this.hidden, opts]);
+    };
+    await openForm(null);
+    control("title").value = "New";
+    type("a b");
+    submit();
+    await vi.waitFor(() => expect(seen).toEqual([["alert", false, { block: "nearest" }]]));
   });
 
   it("uses the server's pattern", () => {

@@ -375,7 +375,7 @@ export async function wpForm(projectId, existing, tree, parentId = null, milesto
           return other ? t("wpCodeUsed", { item: wpLabel(other) }) : "";
         },
       },
-      { name: "title", label: t("fTitle"), required: true, value: w.title },
+      { name: "title", label: t("fTitle"), required: true, value: w.title, focus: true },
       {
         name: "status",
         label: t("fStatus"),
